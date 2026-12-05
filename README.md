@@ -111,6 +111,11 @@ src/notchly/setup_wizard.py  instalador e configurações (GTK4)
 src/notchly/catalog.py    idiomas, vozes, modelos e textos
 ```
 
+## Licença
+
+Notchly é software livre, distribuído sob a
+[GNU General Public License v3.0](LICENSE).
+
 ## Licenças de terceiros
 
 Os modelos `hey_jarvis` do openWakeWord embutidos na AppImage são
