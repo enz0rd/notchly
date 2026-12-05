@@ -1,0 +1,125 @@
+#!/bin/bash
+# Ponto de entrada da AppImage.
+#
+#   (sem argumentos)  primeira vez: instalador; depois: inicia o assistente
+#                     (ou abre as configurações se ele já estiver rodando)
+#   --setup           abre o instalador / configurações
+#   --quick           só nome, frase e idioma (usado pelo ícone na bandeja)
+#   --run             roda o assistente em segundo plano (usado no autostart)
+#   --engine          roda o assistente no terminal (para depuração)
+#   --stop            encerra o assistente
+#   --uninstall       remove atalhos e autostart (mantém os modelos)
+#   --helper ...      uso interno do instalador
+
+HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+PY="$HERE/usr/python/bin/python3"
+RUN="$HERE/usr/app/run.py"
+APP_ID="notchly"
+
+export NOTCHLY_APPDIR="$HERE"
+export NOTCHLY_SELF="${APPIMAGE:-$HERE/AppRun}"
+
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/$APP_ID/config.json"
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/$APP_ID"
+LOG="$STATE/notchly.log"
+PIDFILE="$STATE/engine.pid"
+
+engine() { "$PY" -s -E "$RUN" engine "$@"; }
+
+is_running() {
+    [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null
+}
+
+message() {
+    if command -v kdialog >/dev/null; then kdialog --title "Notchly" --error "$1"
+    elif command -v zenity >/dev/null; then zenity --error --title="Notchly" --text="$1"
+    elif command -v notify-send >/dev/null; then notify-send "Notchly" "$1"
+    fi
+    echo "$1" >&2
+}
+
+find_gtk_python() {
+    for py in /usr/bin/python3 "$(command -v python3)"; do
+        [ -x "$py" ] || continue
+        env -u PYTHONHOME -u PYTHONPATH "$py" -s -c \
+            "import gi; gi.require_version('Gtk','4.0'); from gi.repository import Gtk" \
+            >/dev/null 2>&1 && { echo "$py"; return 0; }
+    done
+    return 1
+}
+
+setup() {
+    local py
+    if ! py="$(find_gtk_python)"; then
+        local hint="sudo dnf install python3-gobject gtk4 gtk4-layer-shell"
+        if command -v apt >/dev/null; then
+            hint="sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-gtk4layershell-1.0"
+        elif command -v pacman >/dev/null; then
+            hint="sudo pacman -S python-gobject gtk4 gtk4-layer-shell"
+        elif command -v zypper >/dev/null; then
+            hint="sudo zypper install python3-gobject-Gdk typelib-1_0-Gtk-4_0 gtk4-layer-shell"
+        fi
+        message "O instalador precisa do GTK4 para Python no sistema. Instale com:
+
+$hint
+
+e abra a AppImage de novo."
+        exit 1
+    fi
+    exec "$py" -s "$HERE/usr/app/notchly/setup_wizard.py" "$@"
+}
+
+run_loop() {
+    mkdir -p "$STATE"
+    # Mantém o log pequeno
+    if [ -f "$LOG" ] && [ "$(stat -c %s "$LOG")" -gt 5000000 ]; then
+        mv -f "$LOG" "$LOG.1"
+    fi
+    local crashes=0 started code
+    while true; do
+        started=$(date +%s)
+        echo "=== $(date '+%F %T') iniciando ===" >>"$LOG"
+        engine >>"$LOG" 2>&1
+        code=$?
+        echo "=== $(date '+%F %T') saiu (código $code) ===" >>"$LOG"
+        case $code in
+            0|2|3|130|143) break ;;   # normal, sem config, já rodando, Ctrl+C, SIGTERM
+        esac
+        # Reinicia após falhas, mas desiste se cair 5 vezes seguidas logo no início
+        if [ $(( $(date +%s) - started )) -lt 30 ]; then crashes=$((crashes + 1)); else crashes=0; fi
+        if [ $crashes -ge 5 ]; then
+            message "O assistente parou de funcionar. Veja o log em $LOG"
+            break
+        fi
+        sleep 5
+    done
+}
+
+case "$1" in
+    --setup)     setup ;;
+    --quick)     setup --quick ;;
+    --run)       run_loop ;;
+    --engine)    shift; engine "$@" ;;
+    --helper)    shift; exec "$PY" -s -E "$RUN" helper "$@" ;;
+    --stop)      is_running && kill "$(cat "$PIDFILE")" ;;
+    --uninstall)
+        is_running && kill "$(cat "$PIDFILE")"
+        rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/$APP_ID.desktop" \
+              "${XDG_DATA_HOME:-$HOME/.local/share}/applications/$APP_ID.desktop" \
+              "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps/$APP_ID.svg"
+        echo "Atalhos removidos. Configuração: ${CONFIG%/*}  Modelos: ${XDG_DATA_HOME:-$HOME/.local/share}/$APP_ID"
+        ;;
+    "")
+        if [ ! -f "$CONFIG" ]; then
+            setup
+        elif is_running; then
+            setup
+        else
+            command -v notify-send >/dev/null && \
+                notify-send -i "$APP_ID" "Notchly" "Iniciando em segundo plano…"
+            # Em primeiro plano: a AppImage fica montada enquanto o assistente roda
+            run_loop
+        fi
+        ;;
+    *) echo "Uso: $0 [--setup|--quick|--run|--engine|--stop|--uninstall]" >&2; exit 2 ;;
+esac

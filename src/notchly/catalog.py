@@ -1,0 +1,244 @@
+"""
+Catálogo de idiomas, modelos e textos.
+
+Só biblioteca padrão: é importado tanto pelo motor (Python embutido) quanto
+pelo instalador gráfico (Python do sistema).
+"""
+
+APP_ID = "notchly"
+APP_NAME = "Notchly"
+APPIMAGE_NAME = "Notchly.AppImage"
+
+PIPER = "https://huggingface.co/rhasspy/piper-voices/resolve/main"
+VOSK = "https://alphacephei.com/vosk/models"
+WHISPER = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main"
+
+# Frases com detector dedicado (openWakeWord), embutido na AppImage.
+# Qualquer outra frase usa o Vosk com gramática restrita.
+DEDICATED_WAKE = {
+    "hey jarvis": "hey_jarvis_v0.1.onnx",
+}
+
+
+def piper_voice(lang_dir, locale, speaker, quality, label):
+    base = f"{PIPER}/{lang_dir}/{locale}/{speaker}/{quality}/{locale}-{speaker}-{quality}"
+    return {
+        "id": f"{locale}-{speaker}-{quality}",
+        "label": label,
+        "onnx": base + ".onnx",
+        "json": base + ".onnx.json",
+        "size_mb": 63,
+    }
+
+
+LANGUAGES = {
+    "pt-BR": {
+        "label": "Português (Brasil)",
+        "prompt_name": "Brazilian Portuguese",
+        "whisper": "pt",
+        "wake_prefix": "ei",
+        "vosk": {"name": "vosk-model-small-pt-0.3", "url": f"{VOSK}/vosk-model-small-pt-0.3.zip", "size_mb": 32},
+        "voices": [
+            piper_voice("pt", "pt_BR", "faber", "medium", "Faber (masculina)"),
+            piper_voice("pt", "pt_BR", "cadu", "medium", "Cadu (masculina)"),
+            piper_voice("pt", "pt_BR", "jeff", "medium", "Jeff (masculina)"),
+        ],
+    },
+    "en-US": {
+        "label": "English (US)",
+        "prompt_name": "English",
+        "whisper": "en",
+        "wake_prefix": "hey",
+        "vosk": {"name": "vosk-model-small-en-us-0.15", "url": f"{VOSK}/vosk-model-small-en-us-0.15.zip", "size_mb": 41},
+        "voices": [
+            piper_voice("en", "en_US", "lessac", "medium", "Lessac (female)"),
+            piper_voice("en", "en_US", "ryan", "medium", "Ryan (male)"),
+            piper_voice("en", "en_US", "amy", "medium", "Amy (female)"),
+        ],
+    },
+    "es-ES": {
+        "label": "Español",
+        "prompt_name": "Spanish",
+        "whisper": "es",
+        "wake_prefix": "oye",
+        "vosk": {"name": "vosk-model-small-es-0.42", "url": f"{VOSK}/vosk-model-small-es-0.42.zip", "size_mb": 40},
+        "voices": [
+            piper_voice("es", "es_ES", "davefx", "medium", "Davefx (masculina)"),
+            piper_voice("es", "es_MX", "claude", "high", "Claude (México)"),
+        ],
+    },
+    "fr-FR": {
+        "label": "Français",
+        "prompt_name": "French",
+        "whisper": "fr",
+        "wake_prefix": "dis",
+        "vosk": {"name": "vosk-model-small-fr-0.22", "url": f"{VOSK}/vosk-model-small-fr-0.22.zip", "size_mb": 42},
+        "voices": [
+            piper_voice("fr", "fr_FR", "siwis", "medium", "Siwis (féminine)"),
+        ],
+    },
+    "de-DE": {
+        "label": "Deutsch",
+        "prompt_name": "German",
+        "whisper": "de",
+        "wake_prefix": "hallo",
+        "vosk": {"name": "vosk-model-small-de-0.15", "url": f"{VOSK}/vosk-model-small-de-0.15.zip", "size_mb": 46},
+        "voices": [
+            piper_voice("de", "de_DE", "thorsten", "medium", "Thorsten (männlich)"),
+        ],
+    },
+    "it-IT": {
+        "label": "Italiano",
+        "prompt_name": "Italian",
+        "whisper": "it",
+        "wake_prefix": "ehi",
+        "vosk": {"name": "vosk-model-small-it-0.22", "url": f"{VOSK}/vosk-model-small-it-0.22.zip", "size_mb": 50},
+        "voices": [
+            piper_voice("it", "it_IT", "paola", "medium", "Paola (femminile)"),
+        ],
+    },
+}
+
+WHISPER_MODELS = {
+    "base": {"file": "ggml-base.bin", "url": f"{WHISPER}/ggml-base.bin", "size_mb": 148},
+    "small": {"file": "ggml-small.bin", "url": f"{WHISPER}/ggml-small.bin", "size_mb": 488},
+    "turbo": {"file": "ggml-large-v3-turbo-q5_0.bin", "url": f"{WHISPER}/ggml-large-v3-turbo-q5_0.bin", "size_mb": 574},
+}
+
+SUGGESTED_LLMS = ["qwen3.5:4b", "qwen3.5:9b", "llama3.2:3b", "gemma3:4b"]
+
+
+# ==========================================
+# TEXTOS DO ASSISTENTE (falados ou no notch)
+# ==========================================
+
+STRINGS = {
+    "pt": {
+        "listening": "Ouvindo", "thinking": "Pensando", "speaking": "Falando",
+        "transcribing": "Transcrevendo", "confirm_label": "Confirma?", "understanding": "Entendendo",
+        "confirm_run": "Vou executar o comando: {command}. Confirma?",
+        "confirm_close": "Posso fechar o {app}?",
+        "llm_error": "Não consegui falar com o modelo de IA.",
+        "yes": ["sim", "confirmo", "confirma", "pode", "claro", "manda", "ok", "beleza", "positivo"],
+        "no": ["nao", "não", "cancela", "cancelar", "pare", "negativo"],
+        "actions": {
+            "open_app": "Abrindo app", "close_app": "Fechando app", "web_search": "Pesquisando",
+            "open_url": "Abrindo site", "open_folder": "Abrindo pasta", "set_volume": "Volume",
+            "media_control": "Mídia", "take_screenshot": "Capturando", "lock_screen": "Bloqueando",
+            "run_command": "Executando",
+        },
+        "aliases": {
+            "navegador": "browser", "internet": "browser", "terminal": "terminal",
+            "arquivos": "files", "gerenciador de arquivos": "files", "pastas": "files",
+            "configuracoes": "settings", "calculadora": "calculator", "editor de texto": "editor",
+            "bloco de notas": "editor",
+        },
+    },
+    "en": {
+        "listening": "Listening", "thinking": "Thinking", "speaking": "Speaking",
+        "transcribing": "Transcribing", "confirm_label": "Confirm?", "understanding": "Understanding",
+        "confirm_run": "I'm going to run the command: {command}. Do you confirm?",
+        "confirm_close": "May I close {app}?",
+        "llm_error": "I couldn't reach the AI model.",
+        "yes": ["yes", "yeah", "confirm", "sure", "ok", "okay", "go", "do"],
+        "no": ["no", "cancel", "stop", "don't", "nope"],
+        "actions": {
+            "open_app": "Opening app", "close_app": "Closing app", "web_search": "Searching",
+            "open_url": "Opening site", "open_folder": "Opening folder", "set_volume": "Volume",
+            "media_control": "Media", "take_screenshot": "Capturing", "lock_screen": "Locking",
+            "run_command": "Running",
+        },
+        "aliases": {
+            "web browser": "browser", "browser": "browser", "internet": "browser",
+            "terminal": "terminal", "files": "files", "file manager": "files",
+            "settings": "settings", "calculator": "calculator", "text editor": "editor",
+        },
+    },
+    "es": {
+        "listening": "Escuchando", "thinking": "Pensando", "speaking": "Hablando",
+        "transcribing": "Transcribiendo", "confirm_label": "¿Confirmas?", "understanding": "Entendiendo",
+        "confirm_run": "Voy a ejecutar el comando: {command}. ¿Confirmas?",
+        "confirm_close": "¿Puedo cerrar {app}?",
+        "llm_error": "No pude comunicarme con el modelo de IA.",
+        "yes": ["si", "sí", "confirmo", "claro", "vale", "ok", "dale"],
+        "no": ["no", "cancela", "cancelar", "para"],
+        "actions": {
+            "open_app": "Abriendo app", "close_app": "Cerrando app", "web_search": "Buscando",
+            "open_url": "Abriendo sitio", "open_folder": "Abriendo carpeta", "set_volume": "Volumen",
+            "media_control": "Multimedia", "take_screenshot": "Capturando", "lock_screen": "Bloqueando",
+            "run_command": "Ejecutando",
+        },
+        "aliases": {"navegador": "browser", "terminal": "terminal", "archivos": "files",
+                    "configuracion": "settings", "calculadora": "calculator"},
+    },
+    "fr": {
+        "listening": "J'écoute", "thinking": "Je réfléchis", "speaking": "Je parle",
+        "transcribing": "Transcription", "confirm_label": "Confirmer ?", "understanding": "Compréhension",
+        "confirm_run": "Je vais exécuter la commande : {command}. Tu confirmes ?",
+        "confirm_close": "Je peux fermer {app} ?",
+        "llm_error": "Je n'ai pas pu joindre le modèle d'IA.",
+        "yes": ["oui", "confirme", "vas", "ok", "daccord", "d'accord"],
+        "no": ["non", "annule", "annuler", "arrête"],
+        "actions": {
+            "open_app": "Ouverture", "close_app": "Fermeture", "web_search": "Recherche",
+            "open_url": "Ouverture du site", "open_folder": "Dossier", "set_volume": "Volume",
+            "media_control": "Média", "take_screenshot": "Capture", "lock_screen": "Verrouillage",
+            "run_command": "Exécution",
+        },
+        "aliases": {"navigateur": "browser", "terminal": "terminal", "fichiers": "files",
+                    "parametres": "settings", "calculatrice": "calculator"},
+    },
+    "de": {
+        "listening": "Ich höre zu", "thinking": "Denke nach", "speaking": "Spreche",
+        "transcribing": "Transkribiere", "confirm_label": "Bestätigen?", "understanding": "Verstehe",
+        "confirm_run": "Ich werde den Befehl ausführen: {command}. Bestätigst du?",
+        "confirm_close": "Darf ich {app} schließen?",
+        "llm_error": "Ich konnte das KI-Modell nicht erreichen.",
+        "yes": ["ja", "bestätige", "klar", "ok", "okay", "mach"],
+        "no": ["nein", "abbrechen", "stopp", "nicht"],
+        "actions": {
+            "open_app": "Öffne App", "close_app": "Schließe App", "web_search": "Suche",
+            "open_url": "Öffne Seite", "open_folder": "Öffne Ordner", "set_volume": "Lautstärke",
+            "media_control": "Medien", "take_screenshot": "Bildschirmfoto", "lock_screen": "Sperre",
+            "run_command": "Führe aus",
+        },
+        "aliases": {"browser": "browser", "terminal": "terminal", "dateien": "files",
+                    "einstellungen": "settings", "rechner": "calculator"},
+    },
+    "it": {
+        "listening": "Ascolto", "thinking": "Penso", "speaking": "Parlo",
+        "transcribing": "Trascrivo", "confirm_label": "Confermi?", "understanding": "Capisco",
+        "confirm_run": "Sto per eseguire il comando: {command}. Confermi?",
+        "confirm_close": "Posso chiudere {app}?",
+        "llm_error": "Non sono riuscito a contattare il modello di IA.",
+        "yes": ["si", "sì", "confermo", "certo", "ok", "vai"],
+        "no": ["no", "annulla", "ferma"],
+        "actions": {
+            "open_app": "Apro app", "close_app": "Chiudo app", "web_search": "Cerco",
+            "open_url": "Apro sito", "open_folder": "Apro cartella", "set_volume": "Volume",
+            "media_control": "Media", "take_screenshot": "Cattura", "lock_screen": "Blocco",
+            "run_command": "Eseguo",
+        },
+        "aliases": {"browser": "browser", "terminale": "terminal", "file": "files",
+                    "impostazioni": "settings", "calcolatrice": "calculator"},
+    },
+}
+
+# Palavras usadas para achar apps genéricos nos arquivos .desktop (Categories)
+GENERIC_APPS = {
+    "browser": ["WebBrowser"],
+    "terminal": ["TerminalEmulator"],
+    "files": ["FileManager"],
+    "settings": ["Settings"],
+    "calculator": ["Calculator"],
+    "editor": ["TextEditor"],
+}
+
+
+def strings_for(language):
+    return STRINGS.get(language.split("-")[0], STRINGS["en"])
+
+
+def default_phrase(language, name):
+    prefix = LANGUAGES[language]["wake_prefix"]
+    return f"{prefix} {name}".strip()

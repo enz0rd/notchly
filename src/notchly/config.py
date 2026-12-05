@@ -1,0 +1,81 @@
+"""Caminhos XDG e configuração do usuário (só biblioteca padrão)."""
+
+import json
+import os
+from pathlib import Path
+
+from .catalog import APP_ID
+
+
+def _xdg(var, default):
+    value = os.environ.get(var)
+    return Path(value) if value else Path.home() / default
+
+
+CONFIG_DIR = _xdg("XDG_CONFIG_HOME", ".config") / APP_ID
+DATA_DIR = _xdg("XDG_DATA_HOME", ".local/share") / APP_ID
+STATE_DIR = _xdg("XDG_STATE_HOME", ".local/state") / APP_ID
+
+CONFIG_FILE = CONFIG_DIR / "config.json"
+MODELS_DIR = DATA_DIR / "models"
+LOG_FILE = STATE_DIR / "notchly.log"
+
+DEFAULTS = {
+    "name": "Jarvis",
+    "language": "pt-BR",
+    "wake_phrase": "hey jarvis",
+    "wake_engine": "openwakeword",       # ou "vosk"
+    "voice": "pt_BR-faber-medium",
+    "microphone": "",                    # node.name do PipeWire; vazio = padrão
+    "whisper_model": "small",
+    "ollama_url": "http://127.0.0.1:11434",
+    "ollama_model": "qwen3.5:4b",
+    "allow_commands": True,
+    "notch": True,
+    "notch_monitor": "",
+    "silence_seconds": 1.2,
+}
+
+
+def load():
+    config = dict(DEFAULTS)
+    if CONFIG_FILE.exists():
+        try:
+            config.update(json.loads(CONFIG_FILE.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            pass
+    return config
+
+
+def save(config):
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(CONFIG_FILE)
+
+
+def is_configured():
+    return CONFIG_FILE.exists()
+
+
+def voice_paths(voice_id):
+    base = MODELS_DIR / "voices" / voice_id
+    return base.with_suffix(".onnx"), Path(str(base) + ".onnx.json")
+
+
+def vosk_path(model_name):
+    return MODELS_DIR / "vosk" / model_name
+
+
+def whisper_path(file_name):
+    return MODELS_DIR / "whisper" / file_name
+
+
+def clean_env():
+    """Ambiente para programas abertos pelo assistente, sem rastros da AppImage."""
+    env = dict(os.environ)
+    for key in list(env):
+        if key in ("APPDIR", "APPIMAGE", "ARGV0", "OWD", "LD_PRELOAD", "LD_LIBRARY_PATH") \
+                or key.startswith("PYTHON") or key.startswith("APPIMAGE_"):
+            env.pop(key)
+    return env
