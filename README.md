@@ -8,20 +8,28 @@ falar, pensa com um modelo local do [Ollama](https://ollama.com) e responde fala
 Também abre aplicativos, pesquisa na internet e faz tarefas no computador.
 
 *Local voice assistant for Linux with an animated top-of-screen notch. Custom wake
-name, multilingual, runs on your own machine with Ollama, Whisper and Piper.*
+name, multilingual, runs on your own machine with Ollama, Whisper and Piper TTS.*
 
 ## Recursos
 
 - **Nome e frase de ativação personalizados**: "Ei Sofia", "Hey Atlas", "Hey Jarvis"…
 - **Responde só depois que você termina de falar** (detecção de voz com Silero VAD).
+- **Interrompe a resposta por voz**: chame a frase de ativação novamente para fazer outro pedido.
 - **Notch animado** estilo iPhone, com waveform da sua voz e da resposta.
 - **Ícone na bandeja**: pausar a escuta, trocar nome e idioma a qualquer momento, sair.
 - **Seis idiomas**: português, inglês, espanhol, francês, alemão e italiano.
 - **Ações por voz**: abrir/fechar apps, pesquisar na web, abrir sites e pastas, volume,
   controle de mídia, captura de tela, bloquear a tela e comandos no terminal
   (sempre com confirmação por voz).
-- **Tudo local**: reconhecimento (whisper.cpp), IA (Ollama) e voz (Piper) rodam na sua
-  máquina. Só a pesquisa na web usa a internet.
+- **Pesquisa em etapas**: encontra páginas, canais e vídeos antes de abrir o resultado exato.
+- **Vozes Piper locais** para português, inglês, espanhol, francês, alemão e italiano.
+- **Criação e edição de código**: grava arquivos no projeto, pergunta a pasta e confirma as alterações;
+  quando solicitado, abre o projeto em um editor instalado.
+- **Cursor visual animado** durante criação, edição e abertura de buscas no navegador; ele não controla o mouse nem intercepta cliques.
+  O cursor, como o notch, requer um compositor Wayland com layer-shell.
+- **Processamento local**: reconhecimento (whisper.cpp), IA (Ollama) e síntese de voz
+  rodam na sua máquina. A pesquisa web e o download inicial dos modelos usam a internet;
+  depois de baixados, os modelos de voz funcionam offline.
 
 ## Instalar
 
@@ -40,8 +48,8 @@ copia a AppImage para `~/.local/share/notchly/` e cria o atalho no menu e o iní
 > instalador já cria o atalho no menu.
 
 Opções de linha de comando: `--setup` (todas as configurações), `--quick` (nome e
-idioma), `--run` (segundo plano), `--engine` (no terminal, para depurar), `--stop`,
-`--uninstall`.
+idioma), `--demo` (notch e cursor visual sem microfone ou controle real do mouse), `--run` (segundo plano),
+`--engine` (no terminal, para depurar), `--stop`, `--uninstall`.
 
 Arquivos do usuário:
 
@@ -60,8 +68,8 @@ Arquivos do usuário:
   - Fedora: `sudo dnf install python3-gobject gtk4 gtk4-layer-shell`
   - Ubuntu/Debian: `sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-gtk4layershell-1.0`
   - Arch: `sudo pacman -S python-gobject gtk4 gtk4-layer-shell`
-- Notch: `gtk4-layer-shell` e um compositor Wayland com layer-shell (KDE Plasma,
-  Hyprland, Sway…). No GNOME o notch fica desligado; o resto funciona.
+- Notch e cursor visual: `gtk4-layer-shell` e um compositor Wayland com layer-shell
+  (KDE Plasma, Hyprland, Sway…). No GNOME ambos ficam desligados; o resto funciona.
 - [Ollama](https://ollama.com) (o instalador oferece instalar).
 
 ## Como funciona

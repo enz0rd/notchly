@@ -116,8 +116,8 @@ def rms(frame):
     return float(np.sqrt(np.mean((frame.astype(np.float32) / 32768.0) ** 2)))
 
 
-def play(audio, rate):
-    """Toca áudio float32 mono e só retorna quando terminar."""
+def play(audio, rate, stop_event=None, on_chunk=None):
+    """Toca áudio float32 mono em blocos e permite interromper a reprodução."""
     audio = np.clip(np.asarray(audio, dtype=np.float32), -1.0, 1.0)
     if shutil.which("pw-play"):
         cmd = ["pw-play", "--raw", "--rate", str(rate), "--channels", "1", "--format", "f32", "-"]
@@ -128,16 +128,37 @@ def play(audio, rate):
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL,
                             env=clean_env())
     try:
-        proc.stdin.write(audio.tobytes())
+        chunk_size = max(1, int(rate * 0.08))
+        for offset in range(0, len(audio), chunk_size):
+            if stop_event is not None and stop_event.is_set():
+                proc.terminate()
+                break
+            chunk = audio[offset:offset + chunk_size]
+            proc.stdin.write(chunk.tobytes())
+            proc.stdin.flush()
+            if on_chunk is not None:
+                on_chunk(float(np.sqrt(np.mean(chunk * chunk))))
     finally:
         proc.stdin.close()
-        proc.wait()
+        if proc.poll() is None:
+            if stop_event is not None and stop_event.is_set():
+                proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+    return stop_event is None or not stop_event.is_set()
 
 
-def beep(frequency=880.0, duration=0.13, volume=0.18):
-    t = np.arange(int(RATE * duration)) / RATE
-    tone = volume * np.sin(2 * np.pi * frequency * t)
-    fade = int(RATE * 0.015)
-    tone[:fade] *= np.linspace(0, 1, fade)
-    tone[-fade:] *= np.linspace(1, 0, fade)
-    play(tone.astype(np.float32), RATE)
+def beep(duration=0.38, volume=0.075):
+    t = np.arange(int(RATE * duration), dtype=np.float32) / RATE
+    chord = (
+        0.50 * np.sin(2 * np.pi * 392.00 * t)
+        + 0.32 * np.sin(2 * np.pi * 493.88 * t)
+        + 0.18 * np.sin(2 * np.pi * 587.33 * t)
+    )
+    attack = np.clip(t / 0.06, 0.0, 1.0)
+    release = np.clip((duration - t) / 0.12, 0.0, 1.0)
+    envelope = attack * release * np.exp(-2.0 * t / duration)
+    play((volume * chord * envelope).astype(np.float32), RATE)

@@ -10,7 +10,7 @@ processo de voz. Recebe eventos JSON, um por linha, pela entrada padrão:
     {"level": 0.034}          # RMS do áudio (microfone ou voz do Jarvis)
 
 Precisa de LD_PRELOAD apontando para libgtk4-layer-shell (o motor define).
-Teste visual sem microfone:  ./notch.py --demo
+Teste visual do notch e cursor:  ./notch.py --demo (não envia cliques reais)
 """
 
 import json
@@ -19,6 +19,7 @@ import os
 import random
 import sys
 import threading
+from collections import deque
 
 import cairo
 import gi
@@ -39,6 +40,7 @@ SURFACE_W = 560
 SURFACE_H = 130
 
 BARS = 30
+CURSOR_COLOR = (0.30, 0.85, 1.00)
 
 # Alvos de cada estado: largura, altura, opacidade, cor de destaque (r, g, b)
 STATES = {
@@ -146,7 +148,6 @@ class Notch(Gtk.DrawingArea):
         for _ in range(steps):
             for spring in (self.w, self.h, self.alpha, self.content):
                 spring.step(sub)
-
         # Cor desliza para a cor do estado
         t = 1.0 - math.exp(-dt * 6.0)
         self.color[0] = [mix(a, b, t) for a, b in zip(*self.color)]
@@ -330,6 +331,135 @@ class Notch(Gtk.DrawingArea):
             cr.fill()
 
 
+class CursorOverlay(Gtk.DrawingArea):
+
+    def __init__(self):
+        super().__init__()
+        self.set_content_width(1)
+        self.set_content_height(1)
+        self.set_hexpand(True)
+        self.set_vexpand(True)
+        self.set_draw_func(self.draw)
+        self.x = Spring(0.22, omega=8.0, zeta=0.82)
+        self.y = Spring(0.20, omega=8.0, zeta=0.82)
+        self.alpha = Spring(0.0, omega=14.0, zeta=1.0)
+        self.events = deque()
+        self.action = "move"
+        self.label = "Notchly"
+        self.pulse = 0.0
+        self.last_frame = None
+        self.tick_running = False
+
+    def set_cursor(self, message):
+        action = message.get("action", "move")
+        self.label = message.get("name", self.label)
+        if action == "hide":
+            self.events.append((self.x.target, self.y.target, action))
+        else:
+            x = min(max(float(message.get("x", 0.5)), 0.0), 1.0)
+            y = min(max(float(message.get("y", 0.5)), 0.0), 1.0)
+            self.events.append((x, y, action))
+        if not self.tick_running:
+            self.tick_running = True
+            self.last_frame = None
+            self.add_tick_callback(self.on_tick)
+
+    def on_tick(self, widget, clock):
+        now = clock.get_frame_time() / 1_000_000
+        dt = 1 / 60 if self.last_frame is None else now - self.last_frame
+        self.last_frame = now
+        dt = min(max(dt, 0.0), 1 / 20)
+        steps = max(1, int(dt / (1 / 240)))
+        for _ in range(steps):
+            sub = dt / steps
+            self.x.step(sub)
+            self.y.step(sub)
+            self.alpha.step(sub)
+        self.pulse *= math.exp(-dt * 3.8)
+
+        arrived = (abs(self.x.target - self.x.value) < 0.003
+                   and abs(self.y.target - self.y.value) < 0.003
+                   and abs(self.x.velocity) < 0.005
+                   and abs(self.y.velocity) < 0.005)
+        if self.events and arrived and self.pulse < 0.12:
+            x, y, action = self.events.popleft()
+            if action == "hide":
+                self.alpha.target = 0.0
+            else:
+                self.x.target = x
+                self.y.target = y
+                self.action = action
+                self.alpha.target = 1.0
+                self.pulse = 1.0 if action in ("click", "type") else 0.0
+
+        active = (bool(self.events) or self.alpha.target > 0.005 or
+                  self.alpha.value > 0.005 or self.pulse > 0.01)
+        if not active:
+            self.tick_running = False
+            return GLib.SOURCE_REMOVE
+        self.queue_draw()
+        return GLib.SOURCE_CONTINUE
+
+    def draw(self, area, cr, width, height):
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.set_source_rgba(0, 0, 0, 0)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_OVER)
+
+        alpha = min(max(self.alpha.value, 0.0), 1.0)
+        if alpha < 0.01:
+            return
+        cr.save()
+        cr.translate(self.x.value * width, self.y.value * height)
+        if self.pulse > 0.01:
+            radius = 5 + 9 * (1 - self.pulse)
+            cr.set_source_rgba(*CURSOR_COLOR, 0.45 * self.pulse * alpha)
+            cr.set_line_width(1.3)
+            cr.arc(6, 7, radius, 0, math.tau)
+            cr.stroke()
+
+        cr.move_to(2, 1)
+        cr.curve_to(2, 0, 3.5, 0, 4.5, 1)
+        cr.line_to(17, 11)
+        cr.curve_to(19, 12.5, 18, 15, 16, 15)
+        cr.line_to(10.5, 15)
+        cr.line_to(13.5, 21)
+        cr.curve_to(14.5, 23, 12.5, 25, 10.5, 24)
+        cr.curve_to(9.5, 23.5, 9.2, 22.8, 8.7, 22)
+        cr.line_to(5.5, 16)
+        cr.line_to(3.2, 18.5)
+        cr.curve_to(1.5, 20, 0, 19, 0, 17)
+        cr.close_path()
+        cr.set_source_rgba(0.02, 0.04, 0.06, 0.92 * alpha)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        cr.set_line_width(1.6)
+        cr.stroke_preserve()
+        cr.set_source_rgba(*CURSOR_COLOR, alpha)
+        cr.fill()
+
+        layout = PangoCairo.create_layout(cr)
+        layout.set_font_description(Pango.FontDescription.from_string("Cantarell Semi-Bold 9"))
+        layout.set_text(self.label, -1)
+        text_width, text_height = layout.get_pixel_size()
+        chip_x, chip_y = 22, -5
+        chip_width, chip_height, radius = text_width + 16, max(21, text_height + 8), 6
+        cr.new_path()
+        cr.arc(chip_x + chip_width - radius, chip_y + radius, radius, -math.pi / 2, 0)
+        cr.arc(chip_x + chip_width - radius, chip_y + chip_height - radius, radius, 0, math.pi / 2)
+        cr.arc(chip_x + radius, chip_y + chip_height - radius, radius, math.pi / 2, math.pi)
+        cr.arc(chip_x + radius, chip_y + radius, radius, math.pi, 3 * math.pi / 2)
+        cr.close_path()
+        cr.set_source_rgba(0.035, 0.045, 0.06, 0.94 * alpha)
+        cr.fill_preserve()
+        cr.set_source_rgba(*CURSOR_COLOR, 0.68 * alpha)
+        cr.set_line_width(1.0)
+        cr.stroke()
+        cr.move_to(chip_x + 8, chip_y + (chip_height - text_height) / 2)
+        cr.set_source_rgba(0.94, 0.97, 1.0, alpha)
+        PangoCairo.show_layout(cr, layout)
+        cr.restore()
+
+
 class NotchApp(Gtk.Application):
 
     def __init__(self, demo):
@@ -339,6 +469,7 @@ class NotchApp(Gtk.Application):
         )
         self.demo = demo
         self.notch = None
+        self.cursor = None
 
     def do_activate(self):
         window = Gtk.Window(application=self)
@@ -362,13 +493,15 @@ class NotchApp(Gtk.Application):
         LayerShell.set_exclusive_zone(window, -1)
         LayerShell.set_keyboard_mode(window, LayerShell.KeyboardMode.NONE)
 
+        selected_monitor = None
         monitor_name = os.environ.get("NOTCHLY_NOTCH_MONITOR")
         if monitor_name:
             monitors = Gdk.Display.get_default().get_monitors()
             for i in range(monitors.get_n_items()):
                 monitor = monitors.get_item(i)
                 if monitor.get_connector() == monitor_name:
-                    LayerShell.set_monitor(window, monitor)
+                    selected_monitor = monitor
+                    LayerShell.set_monitor(window, selected_monitor)
                     break
 
         css = Gtk.CssProvider()
@@ -381,12 +514,30 @@ class NotchApp(Gtk.Application):
         self.notch = Notch()
         window.set_child(self.notch)
 
-        # Cliques atravessam o notch
+        self.cursor = CursorOverlay()
+        cursor_window = Gtk.Window(application=self)
+        cursor_window.set_default_size(1, 1)
+        cursor_window.set_decorated(False)
+        LayerShell.init_for_window(cursor_window)
+        LayerShell.set_namespace(cursor_window, "notchly-cursor")
+        LayerShell.set_layer(cursor_window, LayerShell.Layer.OVERLAY)
+        for edge in (LayerShell.Edge.TOP, LayerShell.Edge.BOTTOM,
+                     LayerShell.Edge.LEFT, LayerShell.Edge.RIGHT):
+            LayerShell.set_anchor(cursor_window, edge, True)
+        LayerShell.set_exclusive_zone(cursor_window, -1)
+        LayerShell.set_keyboard_mode(cursor_window, LayerShell.KeyboardMode.NONE)
+        if selected_monitor is not None:
+            LayerShell.set_monitor(cursor_window, selected_monitor)
+        cursor_window.set_child(self.cursor)
+
+        # Cliques e teclado atravessam os dois overlays
         def on_realize(win):
             win.get_surface().set_input_region(cairo.Region())
         window.connect("realize", on_realize)
+        cursor_window.connect("realize", on_realize)
 
         window.present()
+        cursor_window.present()
 
         if self.demo:
             self.run_demo()
@@ -400,6 +551,8 @@ class NotchApp(Gtk.Application):
             self.notch.set_state(message["state"], message.get("text"))
         if "level" in message:
             self.notch.set_level(message["level"])
+        if "cursor" in message:
+            self.cursor.set_cursor(message["cursor"])
         return GLib.SOURCE_REMOVE
 
     def read_stdin(self):
@@ -441,8 +594,26 @@ class NotchApp(Gtk.Application):
                 self.notch.set_level(0.004 + 0.09 * syllables * random.uniform(0.6, 1.0))
             return GLib.SOURCE_CONTINUE
 
+        cursor_script = [
+            {"x": 0.20, "y": 0.25, "action": "move"},
+            {"x": 0.34, "y": 0.27, "action": "type"},
+            {"x": 0.56, "y": 0.44, "action": "move"},
+            {"x": 0.62, "y": 0.47, "action": "click"},
+            {"x": 0.42, "y": 0.70, "action": "move"},
+            {"x": 0.35, "y": 0.72, "action": "type"},
+            {"action": "hide"},
+        ]
+        cursor_index = [0]
+
+        def fake_cursor():
+            self.cursor.set_cursor(cursor_script[cursor_index[0]])
+            cursor_index[0] = (cursor_index[0] + 1) % len(cursor_script)
+            GLib.timeout_add(900, fake_cursor)
+            return GLib.SOURCE_REMOVE
+
         next_state()
         GLib.timeout_add(33, fake_level)
+        fake_cursor()
 
 
 def main():

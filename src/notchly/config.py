@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 
-from .catalog import APP_ID
+from .catalog import APP_ID, LANGUAGES
 
 
 def _xdg(var, default):
@@ -44,6 +44,13 @@ def load():
             config.update(json.loads(CONFIG_FILE.read_text(encoding="utf-8")))
         except (OSError, ValueError):
             pass
+    if config.get("voice") == "qwen3-voice-design":
+        language = LANGUAGES.get(config.get("language"), LANGUAGES["pt-BR"])
+        config["voice"] = language["voices"][0]["id"]
+        try:
+            save(config)
+        except OSError:
+            pass
     return config
 
 
@@ -61,6 +68,10 @@ def is_configured():
 def voice_paths(voice_id):
     base = MODELS_DIR / "voices" / voice_id
     return base.with_suffix(".onnx"), Path(str(base) + ".onnx.json")
+
+
+def voice_ready(voice):
+    return voice_paths(voice["id"])[0].is_file()
 
 
 def vosk_path(model_name):

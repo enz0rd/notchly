@@ -17,11 +17,11 @@ def check_words(model_dir, phrase):
     return {"missing": missing_words(model_dir, phrase)}
 
 
-def preview_voice(voice_id, text):
+def preview_voice(voice_id, text, language=None):
+    from . import audio
+
     import numpy as np
     from piper_tts import PiperVoice
-
-    from . import audio
 
     onnx, onnx_json = config.voice_paths(voice_id)
     voice = PiperVoice.load(str(onnx), config_path=str(onnx_json), use_cuda=False)
@@ -41,7 +41,7 @@ def main(args):
         if args[:1] == ["check-words"]:
             result = check_words(args[1], args[2])
         elif args[:1] == ["preview-voice"]:
-            result = preview_voice(args[1], args[2])
+            result = preview_voice(args[1], args[2], args[3] if len(args) > 3 else None)
         else:
             result = {"error": f"unknown helper: {args}"}
     except Exception as error:

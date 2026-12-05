@@ -7,6 +7,7 @@
 #   --quick           só nome, frase e idioma (usado pelo ícone na bandeja)
 #   --run             roda o assistente em segundo plano (usado no autostart)
 #   --engine          roda o assistente no terminal (para depuração)
+#   --demo            demonstra o notch e cursor visual sem microfone
 #   --stop            encerra o assistente
 #   --uninstall       remove atalhos e autostart (mantém os modelos)
 #   --helper ...      uso interno do instalador
@@ -69,6 +70,20 @@ e abra a AppImage de novo."
     exec "$py" -s "$HERE/usr/app/notchly/setup_wizard.py" "$@"
 }
 
+demo() {
+    local py lib
+    if ! py="$(find_gtk_python)"; then
+        message "A demonstração precisa de Python GTK4 no sistema."
+        return 1
+    fi
+    lib="$(ldconfig -p | awk '$1=="libgtk4-layer-shell.so.0" && /x86-64/ {print $NF; exit}')"
+    if [[ -z "$lib" ]]; then
+        message "A demonstração precisa de gtk4-layer-shell e de um compositor Wayland compatível."
+        return 1
+    fi
+    LD_PRELOAD="$lib" "$py" -s "$HERE/usr/app/notchly/notch.py" --demo
+}
+
 run_loop() {
     mkdir -p "$STATE"
     # Mantém o log pequeno
@@ -98,6 +113,7 @@ run_loop() {
 case "$1" in
     --setup)     setup ;;
     --quick)     setup --quick ;;
+    --demo)      demo ;;
     --run)       run_loop ;;
     --engine)    shift; engine "$@" ;;
     --helper)    shift; exec "$PY" -s -E "$RUN" helper "$@" ;;
@@ -121,5 +137,5 @@ case "$1" in
             run_loop
         fi
         ;;
-    *) echo "Uso: $0 [--setup|--quick|--run|--engine|--stop|--uninstall]" >&2; exit 2 ;;
+    *) echo "Uso: $0 [--setup|--quick|--demo|--run|--engine|--stop|--uninstall]" >&2; exit 2 ;;
 esac

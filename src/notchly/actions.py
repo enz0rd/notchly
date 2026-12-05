@@ -25,6 +25,8 @@ HOME = Path.home()
 
 # Preenchidos pelo motor na inicialização
 confirm = None          # função(pergunta) -> bool
+ask_directory = None    # função(pergunta) -> diretório dito pelo usuário
+cursor = None           # função(x, y, ação) -> notifica o cursor visual
 strings = {}            # textos do idioma escolhido
 allow_commands = True
 
@@ -38,6 +40,16 @@ def normalize(text):
 def launch(argv):
     subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, start_new_session=True, env=clean_env())
+
+
+def animate_cursor(x, y, typing=False):
+    if not cursor:
+        return
+    cursor(x, y, "move")
+    cursor(x, y, "click")
+    if typing:
+        cursor(x, y, "type")
+    cursor(x, y, "hide")
 
 
 def run(argv, timeout=10):
@@ -156,6 +168,9 @@ def open_app(name):
     if app is None:
         return (f"No installed application matching '{name}' was found. "
                 f"If '{name}' is a website, call open_url with its address instead.")
+    app_name = normalize(app["name"])
+    x, y = (0.72, 0.14) if any(word in app_name for word in ("code", "studio", "editor", "zed")) else (0.50, 0.30)
+    animate_cursor(x, y)
     if have("gio"):
         launch(["gio", "launch", app["path"]])
     elif have("gtk-launch"):
@@ -184,6 +199,14 @@ def close_app(name):
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/140.0"
 
 
+def _animate_browser_search():
+    if cursor:
+        cursor(0.24, 0.14, "move")
+        cursor(0.24, 0.14, "click")
+        cursor(0.24, 0.14, "type")
+        cursor(0.24, 0.14, "hide")
+
+
 def open_url(url, browser=None):
     url = url.strip()
     if not re.match(r"^[a-z]+://", url):
@@ -198,6 +221,7 @@ def open_url(url, browser=None):
         app = find_app(browser)
         if app is None:
             return f"No installed browser matching '{browser}' was found; the site was not opened."
+        _animate_browser_search()
         if have("gio"):
             launch(["gio", "launch", app["path"], url])
         elif have("gtk-launch"):
@@ -206,6 +230,7 @@ def open_url(url, browser=None):
             return "No launcher tool (gio or gtk-launch) available to choose the browser."
         return f"Opened {host} in {app['name']}."
 
+    _animate_browser_search()
     launch(["xdg-open", url])
     return f"Opened {host} in the default browser."
 
@@ -214,9 +239,16 @@ def _text(fragment):
     return html.unescape(re.sub(r"<[^>]+>", "", fragment)).strip()
 
 
-def web_search(query, open_browser=False):
+def web_search(query, open_browser=False, browser=None):
+    opened = ""
     if open_browser:
-        launch(["xdg-open", "https://duckduckgo.com/?q=" + quote_plus(query)])
+        search_url = "https://duckduckgo.com/?q=" + quote_plus(query)
+        if browser:
+            opened = open_url(search_url, browser)
+        else:
+            _animate_browser_search()
+            launch(["xdg-open", search_url])
+            opened = "Opened the search in the default browser."
     try:
         request = Request("https://html.duckduckgo.com/html/?q=" + quote_plus(query),
                           headers={"User-Agent": USER_AGENT})
@@ -231,10 +263,10 @@ def web_search(query, open_browser=False):
     for i, (href, title) in enumerate(titles[:5]):
         link = unquote(parse_qs(urlparse(href).query).get("uddg", [href])[0])
         snippet = _text(snippets[i]) if i < len(snippets) else ""
-        results.append(f"{i + 1}. {_text(title)} ({urlparse(link).netloc}): {snippet}")
+        results.append(f"{i + 1}. {_text(title)} — {link}\n   {snippet}")
     if not results:
         return "The search returned no results."
-    prefix = "Opened the search in the browser. " if open_browser else ""
+    prefix = f"{opened} " if opened else ""
     return prefix + "Results:\n" + "\n".join(results)
 
 
@@ -274,6 +306,171 @@ def open_folder(path):
         return f"The folder {target} does not exist."
     launch(["xdg-open", str(target)])
     return f"Opened folder {target}."
+
+
+def _validate_code_files(files):
+    if not isinstance(files, list) or not 1 <= len(files) <= 40:
+        return None, "A code change must contain between 1 and 40 files."
+
+    validated = []
+    seen = set()
+    total_size = 0
+    for item in files:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str) or \
+                not isinstance(item.get("content"), str):
+            return None, "Each file must have a relative path and text content."
+        relative = item["path"]
+        path = Path(relative)
+        if not relative or not path.parts or path.is_absolute() or ".." in path.parts or \
+            "\\" in relative or "\0" in relative:
+            return None, f"Unsafe project file path: {relative!r}."
+        if path.parts[0] == ".git":
+            return None, "Project files cannot write inside .git."
+        normalized = path.as_posix()
+        if normalized in seen:
+            return None, f"Duplicate project file: {normalized}."
+        if any(normalized.startswith(existing + "/") or existing.startswith(normalized + "/")
+               for existing in seen):
+            return None, f"Conflicting project file paths: {normalized}."
+        seen.add(normalized)
+        total_size += len(item["content"].encode("utf-8"))
+        if total_size > 2_000_000:
+            return None, "Project files exceed the 2 MB limit."
+        validated.append((path, item["content"]))
+    return validated, None
+
+
+def _requested_directory(directory):
+    if not directory:
+        if ask_directory is None:
+            return None, "A project location is required."
+        directory = ask_directory(strings["project_location"])
+    if not directory:
+        return None, "No project location was provided."
+
+    key = normalize(directory)
+    if key in XDG_FOLDERS:
+        parent = xdg_user_dir(XDG_FOLDERS[key])
+    elif key in ("home", "pasta pessoal", "inicio", "casa"):
+        parent = HOME
+    else:
+        parent = Path(os.path.expanduser(directory))
+        if not parent.is_absolute():
+            parent = HOME / parent
+    parent = parent.resolve()
+    if not parent.is_dir():
+        return None, f"Project location is not an existing folder: {parent}."
+    return parent, None
+
+
+def _open_code_editor(project_dir):
+    for command in ("code", "codium", "code-oss", "zed", "subl", "geany"):
+        editor = shutil.which(command)
+        if editor:
+            try:
+                launch([editor, str(project_dir)])
+                return True
+            except OSError:
+                continue
+    return False
+
+
+def _animate_code_cursor(index, action="type"):
+    if cursor:
+        cursor(min(0.90, 0.70 + (index % 3) * 0.07), min(0.86, 0.18 + (index // 3) * 0.08), action)
+
+
+def create_project(name, files, parent_directory=None, open_in_editor=False):
+    name = str(name).strip()
+    if not name or name in (".", "..", ".git") or "/" in name or "\\" in name or "\0" in name:
+        return "Invalid project name. Use a single folder name."
+    validated, error = _validate_code_files(files)
+    if error:
+        return error
+    parent, error = _requested_directory(parent_directory)
+    if error:
+        return f"Project creation cancelled: {error}"
+
+    project_dir = parent / name
+    if project_dir.exists():
+        return f"Project folder already exists; nothing was changed: {project_dir}."
+    if confirm is None or not confirm(strings["confirm_project"].format(name=name, path=project_dir)):
+        return "The user did not confirm; no project files were created."
+
+    try:
+        project_dir.mkdir()
+        if cursor:
+            cursor(0.68, 0.15, "move")
+        if open_in_editor:
+            editor_opened = _open_code_editor(project_dir)
+        else:
+            editor_opened = False
+        if cursor:
+            cursor(0.68, 0.15, "click")
+
+        for index, (relative, content) in enumerate(validated):
+            _animate_code_cursor(index)
+            target = project_dir / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("x", encoding="utf-8", newline="") as output:
+                output.write(content)
+        if cursor:
+            cursor(0.72, 0.78, "click")
+        editor_note = ""
+        if open_in_editor and not editor_opened:
+            editor_note = " No supported code editor was found, so it was not opened."
+        names = ", ".join(path.as_posix() for path, _ in validated)
+        return f"Created project at {project_dir}. Files: {names}.{editor_note}"
+    except OSError as error:
+        return f"Project creation stopped: {error}. Files may have been partially created in {project_dir}."
+    finally:
+        if cursor:
+            cursor(0.72, 0.78, "hide")
+
+
+def edit_project_files(directory, files, open_in_editor=False):
+    validated, error = _validate_code_files(files)
+    if error:
+        return error
+    project_dir, error = _requested_directory(directory)
+    if error:
+        return f"Project edit cancelled: {error}"
+
+    for relative, _ in validated:
+        target = project_dir / relative
+        current = project_dir
+        for part in relative.parts:
+            current = current / part
+            if current.is_symlink():
+                return f"Refusing to edit a path containing a symbolic link: {relative}."
+        if target.exists() and not target.is_file():
+            return f"Refusing to overwrite a non-file path: {relative}."
+    names = [path.as_posix() for path, _ in validated]
+    changed = ", ".join(names[:8])
+    if len(names) > 8:
+        changed += f", and {len(names) - 8} more"
+    if confirm is None or not confirm(strings["confirm_edit"].format(path=project_dir, files=changed)):
+        return "The user did not confirm; no project files were changed."
+
+    editor_opened = _open_code_editor(project_dir) if open_in_editor else False
+    try:
+        if cursor:
+            cursor(0.68, 0.15, "move")
+            cursor(0.68, 0.15, "click")
+        for index, (relative, content) in enumerate(validated):
+            _animate_code_cursor(index)
+            target = project_dir / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+        note = ""
+        if open_in_editor and not editor_opened:
+            note = " No supported code editor was found, so it was not opened."
+        return f"Updated project files in {project_dir}: {', '.join(names)}.{note}"
+    except OSError as error:
+        return f"Project edit stopped: {error}. Some files may already have been updated in {project_dir}."
+    finally:
+        if cursor:
+            cursor(0.72, 0.78, "hide")
 
 
 def set_volume(percent=None, change=None, mute=None):
@@ -347,7 +544,10 @@ def take_screenshot():
     else:
         return "No screenshot tool (spectacle, gnome-screenshot, grim) available."
     code, out = run(cmd, timeout=20)
-    return f"Screenshot saved to {path}." if code == 0 else f"Failed: {out[:200]}"
+    if code != 0:
+        return f"Failed: {out[:200]}"
+    return {"message": "Screenshot captured and attached for visual inspection.",
+            "image_path": str(path)}
 
 
 def lock_screen():
@@ -360,6 +560,11 @@ def run_command(command, reason=""):
         return "Running terminal commands is disabled in the settings."
     if confirm is None or not confirm(strings["confirm_run"].format(command=command)):
         return "The user did not confirm; the command was not run."
+    if cursor:
+        cursor(0.72, 0.15, "move")
+        cursor(0.72, 0.15, "click")
+        cursor(0.74, 0.19, "type")
+        cursor(0.74, 0.19, "hide")
     try:
         result = subprocess.run(["bash", "-lc", command], capture_output=True, text=True,
                                 timeout=60, env=clean_env())
@@ -388,30 +593,48 @@ def tools():
               {"name": {"type": "string", "description": "Application name as the user said it"}}, ["name"]),
         _tool("close_app", "Close a running application. Asks the user to confirm.",
               {"name": {"type": "string"}}, ["name"]),
-        _tool("web_search", "Search the internet and return the top results. Use for current facts, news, prices, weather.",
+        _tool("web_search", "Search the internet and return the top results with their exact URLs. Use for current facts and to find specific pages, channels or videos. If the user names a browser, set open_browser=true and pass its name.",
               {"query": {"type": "string"},
-               "open_browser": {"type": "boolean", "description": "true if the user asked to open/show the search in the browser"}},
+               "open_browser": {"type": "boolean", "description": "true if the user asked to open/show the search in the browser"},
+               "browser": {"type": "string", "description": "Browser requested by the user, e.g. Brave or Firefox."}},
               ["query"]),
-        _tool("open_url", "Open a website or web page. Use it whenever the user mentions a site, e.g. "
-                          "'open YouTube in Brave' -> url='youtube.com', browser='Brave'.",
+        _tool("open_url", "Open a website or web page. A site's homepage can be opened directly. "
+                  "For a specific page, channel or video, search first and use the exact URL from a result.",
               {"url": {"type": "string", "description": "Site address, e.g. youtube.com or https://github.com"},
                "browser": {"type": "string",
                            "description": "Browser the user asked for (e.g. Brave, Firefox). Omit for the default browser."}},
               ["url"]),
         _tool("open_folder", "Open a folder in the file manager (downloads, documents, pictures, desktop or a path).",
               {"path": {"type": "string"}}, ["path"]),
+        _tool("create_project", "Create a code project as real files. Use this instead of reciting generated code. "
+                                 "Omit parent_directory when the user has not specified a folder; the assistant will ask by voice. "
+                                 "Set open_in_editor=true only when asked to open it in a code editor.",
+              {"name": {"type": "string"},
+               "files": {"type": "array", "items": {"type": "object", "properties": {
+                   "path": {"type": "string"}, "content": {"type": "string"}}, "required": ["path", "content"]}},
+               "parent_directory": {"type": "string"},
+               "open_in_editor": {"type": "boolean"}}, ["name", "files"]),
+        _tool("edit_project_files", "Create or update code files inside an existing project. "
+                                    "Use this for live code edits instead of reciting the full code. "
+                                    "Omit directory only when you need to ask the user where the project is. "
+                                    "Set open_in_editor=true only when asked to open it in a code editor.",
+              {"directory": {"type": "string"},
+               "files": {"type": "array", "items": {"type": "object", "properties": {
+                   "path": {"type": "string"}, "content": {"type": "string"}}, "required": ["path", "content"]}},
+               "open_in_editor": {"type": "boolean"}}, ["files"]),
         _tool("set_volume", "Change the system volume: percent for an absolute value, change to raise/lower, mute to silence.",
               {"percent": {"type": "integer"}, "change": {"type": "integer", "description": "e.g. 10 or -10"},
                "mute": {"type": "boolean"}}),
         _tool("media_control", "Control the media that is playing (music, video).",
               {"action": {"type": "string", "enum": list(MPRIS_METHODS)}}, ["action"]),
-        _tool("take_screenshot", "Take a screenshot."),
+        _tool("take_screenshot", "Capture the current desktop and attach the image so you can inspect visible applications and UI state."),
         _tool("lock_screen", "Lock the computer screen."),
     ]
     if allow_commands:
         result.append(_tool(
             "run_command",
-            "Run a bash command on the user's Linux computer for tasks the other tools don't cover. The user confirms by voice first.",
+            "Run a bash command on the user's Linux computer only for tasks the other tools don't cover. "
+            "Do not use this to create or edit project code or launch applications. The user confirms by voice first.",
             {"command": {"type": "string"}, "reason": {"type": "string"}}, ["command"]))
     return result
 
@@ -419,6 +642,8 @@ def tools():
 FUNCTIONS = {
     "open_app": open_app, "close_app": close_app, "web_search": web_search,
     "open_url": open_url, "open_folder": open_folder, "set_volume": set_volume,
+    "create_project": create_project,
+    "edit_project_files": edit_project_files,
     "media_control": media_control, "take_screenshot": take_screenshot,
     "lock_screen": lock_screen, "run_command": run_command,
 }

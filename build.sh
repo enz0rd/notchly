@@ -64,7 +64,7 @@ for model in "${!OWW_SHA256[@]}"; do
 done
 
 whisper_build() {
-    local flags="-include $SRC/build-support/glibc-compat.h"
+    local flags="-include \"$SRC/build-support/glibc-compat.h\""
     cmake -S "$WHISPER_SRC" -B "$BUILD/whisper" -DCMAKE_BUILD_TYPE=Release \
         -DGGML_NATIVE=OFF -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DBUILD_SHARED_LIBS=ON \
         -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_SDL2=OFF -DWHISPER_CURL=OFF \

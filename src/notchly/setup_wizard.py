@@ -716,13 +716,14 @@ class Wizard(Gtk.ApplicationWindow):
         text = T["preview_text"].format(name=self.name_entry.get_text().strip(), phrase=self.phrase())
         self.preview_btn.set_sensitive(False)
         self.voice_progress.set_visible(True)
+        self.voice_progress.set_fraction(0.0)
         self.status.set_text(T["preview_dl"])
 
         def work():
             try:
                 ensure_voice(voice, lambda f: GLib.idle_add(self.voice_progress.set_fraction, f))
                 GLib.idle_add(self.status.set_text, "")
-                result = bundled("preview-voice", voice["id"], text)
+                result = bundled("preview-voice", voice["id"], text, self.language())
             except Exception as error:
                 result = {"error": str(error)}
             GLib.idle_add(done, result)
@@ -732,6 +733,8 @@ class Wizard(Gtk.ApplicationWindow):
             self.voice_progress.set_visible(False)
             if "error" in result:
                 self.status.set_text(T["error"].format(error=result["error"][:120]))
+            else:
+                self.voice_progress.set_fraction(1.0)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -829,8 +832,8 @@ class Wizard(Gtk.ApplicationWindow):
         mb = 0
         if not config.whisper_path(whisper["file"]).exists():
             mb += whisper["size_mb"]
-        if not config.voice_paths(self.voice()["id"])[0].exists():
-            mb += 63
+        if not config.voice_ready(self.voice()):
+            mb += self.voice().get("size_mb", 63)
         if self.needs_vosk() and not config.vosk_path(LANGUAGES[self.language()]["vosk"]["name"]).exists():
             mb += LANGUAGES[self.language()]["vosk"]["size_mb"]
         if not hasattr(self, "installed_models"):
@@ -874,14 +877,31 @@ class Wizard(Gtk.ApplicationWindow):
         menu = self.menu_cb.get_active()
         self.busy = True
 
+        pulse_sources = {}
+
+        def stop_pulse(key):
+            source = pulse_sources.pop(key, None)
+            if source is not None:
+                GLib.source_remove(source)
+
         def mark(key, state, fraction=None):
             _, title, bar = self.install_rows[key]
             icon = {"run": "◐", "ok": "✓", "skip": "–", "fail": "✗"}[state]
             title.set_text(f"{icon}  {T['step_' + key]}")
             if fraction is not None:
+                stop_pulse(key)
                 bar.set_fraction(fraction)
-            elif state in ("ok", "skip"):
-                bar.set_fraction(1.0)
+            elif state == "run" and key not in pulse_sources:
+                def pulse_bar():
+                    if key not in pulse_sources:
+                        return GLib.SOURCE_REMOVE
+                    self.install_rows[key][2].pulse()
+                    return GLib.SOURCE_CONTINUE
+                pulse_sources[key] = GLib.timeout_add(100, pulse_bar)
+            elif state in ("ok", "skip", "fail"):
+                stop_pulse(key)
+                if state in ("ok", "skip"):
+                    bar.set_fraction(1.0)
             return False
 
         def progress(key):
@@ -937,6 +957,7 @@ class Wizard(Gtk.ApplicationWindow):
                 self.back_btn.set_visible(True)
                 return
             self.launcher = self.final_launcher
+            self.cfg = cfg
             if self.quick:
                 # Reinicia o Notchly com as novas opções e fecha
                 self.start_assistant()
@@ -1035,6 +1056,25 @@ class Wizard(Gtk.ApplicationWindow):
         launcher = getattr(self, "final_launcher", SELF)
         subprocess.Popen([launcher, "--run"], start_new_session=True,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if shutil.which("notify-send"):
+            messages = {
+                "pt-BR": ("Notchly está ouvindo", "Diga “{phrase}” para falar com {name}."),
+                "en-US": ("Notchly is listening", "Say “{phrase}” to talk to {name}."),
+                "es-ES": ("Notchly está escuchando", "Di “{phrase}” para hablar con {name}."),
+                "fr-FR": ("Notchly écoute", "Dites “{phrase}” pour parler à {name}."),
+                "de-DE": ("Notchly hört zu", "Sage “{phrase}”, um mit {name} zu sprechen."),
+                "it-IT": ("Notchly è in ascolto", "Di “{phrase}” per parlare con {name}."),
+            }
+            title, body = messages.get(self.cfg["language"], messages["pt-BR"])
+            try:
+                subprocess.Popen(
+                    ["notify-send", "--app-name=Notchly", "--icon=notchly", title,
+                     body.format(name=self.cfg["name"], phrase=self.cfg["wake_phrase"])],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL, start_new_session=True, env=config.clean_env(),
+                )
+            except OSError:
+                pass
 
 
 class WizardApp(Gtk.Application):

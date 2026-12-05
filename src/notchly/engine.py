@@ -4,6 +4,7 @@ Motor do assistente: frase de ativação -> escuta até você terminar de falar
 """
 
 import fcntl
+import base64
 import io
 import json
 import os
@@ -82,10 +83,11 @@ def find_layer_shell_lib():
 
 class NotchClient:
 
-    def __init__(self, monitor=""):
+    def __init__(self, monitor="", name="Notchly"):
         self.proc = None
         self.lock = threading.Lock()
         self.monitor = monitor
+        self.name = name
 
     def start(self):
         python = find_system_python_with_gtk()
@@ -122,6 +124,9 @@ class NotchClient:
 
     def level(self, value):
         self.send(level=round(float(value), 5))
+
+    def cursor(self, x, y, action):
+        self.send(cursor={"x": x, "y": y, "action": action, "name": self.name})
 
     def stop(self):
         if self.proc is None:
@@ -223,19 +228,21 @@ class Assistant:
         self.text = strings_for(self.language)
         self.name = cfg["name"]
         self.conversation = []
-        self.notch = NotchClient(cfg.get("notch_monitor", ""))
+        self.interrupted = False
+        self.notch = NotchClient(cfg.get("notch_monitor", ""), self.name)
         self.mic = audio.Microphone(cfg.get("microphone", ""))
         self.tmp = Path(tempfile.mkdtemp(prefix="notchly-"))
 
         actions.strings = self.text
         actions.confirm = self.confirm_by_voice
+        actions.ask_directory = self.prompt_by_voice
+        actions.cursor = self.notch.cursor
         actions.allow_commands = bool(cfg.get("allow_commands", True))
 
     # ---------- carregamento ----------
 
     def load(self):
         from openwakeword.vad import VAD
-        from piper_tts import PiperVoice
 
         phrase = self.cfg["wake_phrase"].strip().lower()
         if self.cfg.get("wake_engine") == "openwakeword" and phrase in DEDICATED_WAKE:
@@ -249,6 +256,8 @@ class Assistant:
             self.detector = VoskDetector(model, phrase)
 
         self.vad = VAD(n_threads=1)
+
+        from piper_tts import PiperVoice
 
         onnx, onnx_json = config.voice_paths(self.cfg["voice"])
         log(f"Voz: {onnx.name}")
@@ -333,7 +342,20 @@ class Assistant:
 
     # ---------- voz ----------
 
-    def speak(self, text):
+    def _watch_wake_during_speech(self, stop):
+        while not stop.is_set():
+            try:
+                frame = self.mic.get(timeout=0.1)
+            except RuntimeError as error:
+                log(f"Detector de ativação interrompido: {error}")
+                return
+            if frame is not None and self.detector.feed(frame):
+                self.interrupted = True
+                stop.set()
+                log("Ativação durante a resposta: interrompendo a fala.")
+                return
+
+    def speak(self, text, interruptible=False):
         text = re.sub(r"```.*?```", " ", text or "", flags=re.S)
         text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
         text = re.sub(r"https?://\S+", "", text)
@@ -372,11 +394,20 @@ class Assistant:
             self.notch.state("speaking", self.text["speaking"])
             feeder = threading.Thread(target=feed, daemon=True)
             feeder.start()
+            watcher = None
+            if interruptible:
+                self.mic.clear()
+                self.detector.reset()
+                watcher = threading.Thread(target=self._watch_wake_during_speech,
+                                           args=(stop,), daemon=True)
+                watcher.start()
             try:
-                audio.play(samples, rate)
+                audio.play(samples, rate, stop_event=stop if interruptible else None)
             finally:
                 stop.set()
                 feeder.join(timeout=1)
+                if watcher is not None:
+                    watcher.join(timeout=1)
         except Exception as error:
             log(f"Erro na síntese de voz: {error}")
 
@@ -393,6 +424,15 @@ class Assistant:
             return False
         return bool(words & set(self.text["yes"]))
 
+    def prompt_by_voice(self, question):
+        self.speak(question)
+        self.mic.clear()
+        self.detector.reset()
+        self.notch.state("listening", self.text["listening"])
+        samples = self.record(start_timeout=12)
+        self.notch.state("thinking", self.text["thinking"])
+        return self.transcribe(samples) if samples is not None else ""
+
     # ---------- cérebro ----------
 
     def system_prompt(self):
@@ -405,15 +445,24 @@ class Assistant:
             "control volume and media, take screenshots, lock the screen"
             + (" and run terminal commands" if actions.allow_commands else "") + ".\n"
             "When the user asks for an action, call the right tool instead of explaining how to do it.\n"
+            "When asked to create code, use create_project to write real files. For requested code edits, use "
+            "edit_project_files. Do not recite generated code; summarize the saved location and changed files. "
+            "Ask before choosing a location if the user did not provide one, and open the code editor only when asked.\n"
+            "Never use run_command to create or edit project code or to launch applications; use the dedicated tools instead.\n"
             "For current facts, news, weather or prices, call web_search and answer from its results.\n"
+            "For questions about visible UI or deciding what is currently on screen, call take_screenshot and inspect its attached image before answering.\n"
+            "If the user asks to show or search in a named browser, call web_search with open_browser=true and pass that browser name.\n"
+            "For a specific page, channel, video or item, search first, then open only the exact URL from a search result. "
+            "Never invent or guess a URL or page path. A request to open a site's homepage may use open_url directly.\n"
             "Only say you did something if the tool confirmed it. If a tool fails, say so.\n"
             "Do not make up information you don't know.\n"
             f"Current date and time: {datetime.now():%Y-%m-%d %H:%M}."
         )
 
-    def chat(self, messages):
+    def chat(self, messages, enable_tools=True):
         payload = {
-            "model": self.cfg["ollama_model"], "messages": messages, "tools": actions.tools(),
+            "model": self.cfg["ollama_model"], "messages": messages,
+            "tools": actions.tools() if enable_tools else [],
             "stream": False, "think": False, "keep_alive": "15m",
             "options": {"num_ctx": 8192, "temperature": 0.4},
         }
@@ -426,6 +475,23 @@ class Assistant:
         log(f"Ollama respondeu em {took:.1f}s")
         return result.get("message", {})
 
+    def tool_result_message(self, name, output):
+        if isinstance(output, dict):
+            content = str(output.get("message", "Tool completed."))
+        else:
+            content = str(output)
+        message = {"role": "tool", "tool_name": name, "content": content}
+        if name == "take_screenshot" and isinstance(output, dict):
+            image_path = output.get("image_path")
+            if image_path:
+                try:
+                    image = Path(image_path).read_bytes()
+                    message["images"] = [base64.b64encode(image).decode("ascii")]
+                except OSError as error:
+                    log(f"Não foi possível anexar o screenshot: {error}")
+                    message["content"] += " The screenshot could not be attached."
+        return message
+
     def ask(self, user_text):
         # Modelos pequenos tendem a responder no idioma da pergunta; o lembrete
         # junto da mensagem mantém o idioma configurado.
@@ -435,7 +501,7 @@ class Assistant:
         self.notch.state("thinking", self.text["thinking"])
         try:
             answer = ""
-            for _ in range(MAX_TOOL_ROUNDS + 1):
+            for _ in range(MAX_TOOL_ROUNDS):
                 message = self.chat(messages)
                 calls = message.get("tool_calls") or []
                 if not calls:
@@ -448,9 +514,13 @@ class Assistant:
                     log(f"Ação: {name} {json.dumps(arguments, ensure_ascii=False)}")
                     self.notch.state("thinking", self.text["actions"].get(name, self.text["thinking"]))
                     output = actions.call(name, arguments)
-                    log(f"Resultado: {output[:300]}")
+                    output_text = output.get("message", "") if isinstance(output, dict) else str(output)
+                    log(f"Resultado: {output_text[:300]}")
                     self.notch.state("thinking", self.text["thinking"])
-                    messages.append({"role": "tool", "tool_name": name, "content": output})
+                    messages.append(self.tool_result_message(name, output))
+            else:
+                message = self.chat(messages, enable_tools=False)
+                answer = (message.get("content") or self.text["tool_limit"]).strip()
         except (HTTPError, URLError, TimeoutError, OSError, ValueError) as error:
             log(f"Erro no Ollama: {error}")
             self.speak(self.text["llm_error"])
@@ -462,7 +532,7 @@ class Assistant:
             {"role": "user", "content": user_text},
             {"role": "assistant", "content": answer}])[-8:]
         log(f"{self.name}: {answer}")
-        self.speak(answer)
+        self.speak(answer, interruptible=True)
 
     # ---------- laço principal ----------
 
@@ -500,6 +570,18 @@ class Assistant:
             log("Encerrado pela bandeja.")
             self.quit_requested = True
 
+    def resume_after_interruption(self):
+        self.interrupted = False
+        log(">>> Ouvindo nova solicitação")
+        try:
+            self.activation()
+        except Exception as error:
+            log(f"Erro durante a ativação: {error}")
+        finally:
+            self.notch.state("idle")
+            self.mic.clear()
+            self.detector.reset()
+
     # ---------- laço principal ----------
 
     def run(self):
@@ -517,6 +599,10 @@ class Assistant:
         last = 0.0
         try:
             while not self.quit_requested:
+                if self.interrupted:
+                    self.resume_after_interruption()
+                    last = time.monotonic()
+                    continue
                 frame = self.mic.get()
                 if frame is None or self.paused:
                     continue
