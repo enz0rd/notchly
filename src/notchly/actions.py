@@ -154,7 +154,8 @@ def default_browser():
 def open_app(name):
     app = find_app(name)
     if app is None:
-        return f"No installed application matching '{name}' was found."
+        return (f"No installed application matching '{name}' was found. "
+                f"If '{name}' is a website, call open_url with its address instead.")
     if have("gio"):
         launch(["gio", "launch", app["path"]])
     elif have("gtk-launch"):
@@ -183,11 +184,30 @@ def close_app(name):
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/140.0"
 
 
-def open_url(url):
+def open_url(url, browser=None):
+    url = url.strip()
     if not re.match(r"^[a-z]+://", url):
         url = "https://" + url
+    parsed = urlparse(url)
+    # "youtube" -> "youtube.com"
+    if "." not in parsed.netloc and parsed.netloc not in ("localhost",):
+        url = url.replace(parsed.netloc, parsed.netloc + ".com", 1)
+    host = urlparse(url).netloc
+
+    if browser:
+        app = find_app(browser)
+        if app is None:
+            return f"No installed browser matching '{browser}' was found; the site was not opened."
+        if have("gio"):
+            launch(["gio", "launch", app["path"], url])
+        elif have("gtk-launch"):
+            launch(["gtk-launch", app["id"], url])
+        else:
+            return "No launcher tool (gio or gtk-launch) available to choose the browser."
+        return f"Opened {host} in {app['name']}."
+
     launch(["xdg-open", url])
-    return f"Opened {urlparse(url).netloc} in the browser."
+    return f"Opened {host} in the default browser."
 
 
 def _text(fragment):
@@ -362,7 +382,9 @@ def _tool(name, description, properties=None, required=None):
 
 def tools():
     result = [
-        _tool("open_app", "Open an installed application by name (e.g. Discord, Steam, browser, terminal).",
+        _tool("open_app", "Open an installed desktop application by name (e.g. Discord, Steam, terminal). "
+                          "Never use it for websites: for any site (YouTube, Gmail, GitHub…) use open_url, "
+                          "even when the user also names a browser.",
               {"name": {"type": "string", "description": "Application name as the user said it"}}, ["name"]),
         _tool("close_app", "Close a running application. Asks the user to confirm.",
               {"name": {"type": "string"}}, ["name"]),
@@ -370,7 +392,12 @@ def tools():
               {"query": {"type": "string"},
                "open_browser": {"type": "boolean", "description": "true if the user asked to open/show the search in the browser"}},
               ["query"]),
-        _tool("open_url", "Open a website in the browser.", {"url": {"type": "string"}}, ["url"]),
+        _tool("open_url", "Open a website or web page. Use it whenever the user mentions a site, e.g. "
+                          "'open YouTube in Brave' -> url='youtube.com', browser='Brave'.",
+              {"url": {"type": "string", "description": "Site address, e.g. youtube.com or https://github.com"},
+               "browser": {"type": "string",
+                           "description": "Browser the user asked for (e.g. Brave, Firefox). Omit for the default browser."}},
+              ["url"]),
         _tool("open_folder", "Open a folder in the file manager (downloads, documents, pictures, desktop or a path).",
               {"path": {"type": "string"}}, ["path"]),
         _tool("set_volume", "Change the system volume: percent for an absolute value, change to raise/lower, mute to silence.",

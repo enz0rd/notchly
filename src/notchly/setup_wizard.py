@@ -817,7 +817,9 @@ class Wizard(Gtk.ApplicationWindow):
     # ---------- resumo e instalação ----------
 
     def install_path(self):
-        return HOME / "Applications" / APPIMAGE_NAME
+        # Fora de ~/Applications: o AppImageLauncher renomeia o que estiver lá
+        # e quebraria o caminho usado no autostart e no menu.
+        return config.DATA_DIR / APPIMAGE_NAME
 
     def needs_vosk(self):
         return self.phrase() not in DEDICATED_WAKE

@@ -34,7 +34,7 @@ chmod +x Notchly-x86_64.AppImage
 
 Na primeira vez abre o instalador, que pergunta nome, frase de ativação, idioma, voz,
 microfone, modelo do Ollama e precisão do reconhecimento. Ele baixa os modelos,
-copia a AppImage para `~/Applications/` e cria o atalho no menu e o início automático.
+copia a AppImage para `~/.local/share/notchly/` e cria o atalho no menu e o início automático.
 
 > Se você usa o AppImageLauncher, escolha **executar uma vez** em vez de integrar: o
 > instalador já cria o atalho no menu.
