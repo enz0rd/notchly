@@ -26,6 +26,15 @@ name, multilingual, runs on your own machine with Ollama, Whisper and Supertonic
   controle de mídia, captura de tela, bloquear a tela e comandos no terminal
   (sempre com confirmação por voz).
 - **Pesquisa em etapas**: encontra páginas, canais e vídeos antes de abrir o resultado exato.
+- **Lê as páginas sozinha**: para preços, especificações e artigos, a IA baixa a página e lê o texto,
+  as tabelas e os produtos publicados pela loja (dados estruturados schema.org), sem abrir nada na sua
+  tela e sem capturas de tela (menos de 1 s por página). Só lê sites públicos e se identifica como
+  Notchly; quando o site exige JavaScript ou recusa leitores automáticos, ela abre a página na área de
+  trabalho dela e lê o texto pelo DevTools do navegador (Chrome, Chromium, Brave e similares).
+- **Buscador à sua escolha**: por padrão usa o DuckDuckGo, que às vezes pede verificação humana (a IA
+  não tenta contornar). Para buscas mais estáveis, informe nas opções do instalador o endereço de uma
+  instância [SearXNG](https://docs.searxng.org/) com `format=json` habilitado ou uma chave gratuita da
+  [API do Brave Search](https://api-dashboard.search.brave.com/); o DuckDuckGo fica de reserva.
 - **Voz natural** com o [Supertonic 3](https://huggingface.co/Supertone/supertonic-3): um único modelo local
   (~380 MB, 10 vozes) para os seis idiomas, rodando na CPU. A resposta do Ollama chega em
   streaming e é falada frase a frase enquanto o modelo ainda escreve, como num modo de conversa.
@@ -152,6 +161,7 @@ src/notchly/audio.py      microfone e saída via PipeWire/PulseAudio
 src/notchly/tts.py        síntese de voz (Supertonic/Piper) frase a frase
 src/notchly/textnorm.py   números, moedas, graus, horas e datas por extenso
 src/notchly/vdesk.py      área de trabalho da IA (Xephyr + XTEST, mouse e teclado próprios)
+src/notchly/web.py        leitura de páginas (HTTP e DevTools do navegador da IA)
 src/notchly/notch.py      notch animado (Python do sistema, GTK4)
 src/notchly/tray.py       ícone na bandeja (Python do sistema, Gio)
 src/notchly/setup_wizard.py  instalador e configurações (GTK4)

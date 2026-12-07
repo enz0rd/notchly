@@ -21,8 +21,10 @@ import unicodedata
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qs, quote_plus, unquote, urlparse
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from . import web
 from .catalog import GENERIC_APPS
 from .config import clean_env
 
@@ -224,14 +226,91 @@ def open_url(url, browser=None):
 
 
 SCREEN_NOTE = (" You cannot see or read pages opened on the user's screen; to read a page yourself, use "
-               "your own desktop (computer action=open_url).")
+               "read_page with its URL.")
 USER_OPENS = set()      # buscas/pastas já abertas na tela do usuário neste pedido
 CALL_CACHE = {}         # chamadas idênticas no mesmo pedido não são refeitas
-CACHEABLE = {"web_search", "open_folder", "open_url", "open_app", "read_file"}
+CACHEABLE = {"web_search", "open_folder", "open_url", "open_app", "read_file", "read_page"}
 
 
 def _text(fragment):
     return html.unescape(re.sub(r"<[^>]+>", "", fragment)).strip()
+
+
+search_config = {}     # {"searxng_url", "brave_api_key", "language"}: preenchido pelo motor
+SEARCH_RESULTS = 5
+BRAVE_API = "https://api.search.brave.com/res/v1/web/search"
+BRAVE_LANGUAGES = {"pt-BR": ("pt-br", "BR"), "pt-PT": ("pt-pt", "PT"), "en-US": ("en", "US"),
+                   "es-ES": ("es", "ES"), "fr-FR": ("fr", "FR"), "de-DE": ("de", "DE"), "it-IT": ("it", "IT")}
+
+
+class SearchBlocked(RuntimeError):
+    """O buscador pediu verificação humana (não tentamos contornar)."""
+
+
+def _get_json(url, headers=None):
+    request = Request(url, headers={"User-Agent": "Notchly", "Accept": "application/json", **(headers or {})})
+    with urlopen(request, timeout=12) as response:
+        return json.loads(response.read().decode("utf-8", errors="replace"))
+
+
+def search_searxng(query, base_url, language=""):
+    """SearXNG (próprio ou público) com format=json habilitado na instância."""
+    base_url = base_url.strip().rstrip("/")
+    if not re.match(r"^https?://", base_url):
+        base_url = "https://" + base_url
+    url = f"{base_url}/search?q={quote_plus(query)}&format=json"
+    if language:
+        url += "&language=" + quote_plus(language)
+    try:
+        data = _get_json(url)
+    except HTTPError as error:
+        if error.code in (403, 429):
+            raise RuntimeError(f"SearXNG refused the search (HTTP {error.code}; the instance must allow "
+                               "format=json)") from None
+        raise
+    return [(_text(r.get("title", "")), r.get("url", ""), _text(r.get("content") or ""))
+            for r in data.get("results", []) if r.get("url")]
+
+
+def search_brave(query, api_key, language=""):
+    """API do Brave Search (chave gratuita em api-dashboard.search.brave.com)."""
+    lang, country = BRAVE_LANGUAGES.get(language, ("", ""))
+    url = f"{BRAVE_API}?q={quote_plus(query)}&count={SEARCH_RESULTS}"
+    if lang:
+        url += f"&search_lang={lang}&country={country}"
+    data = _get_json(url, {"X-Subscription-Token": api_key.strip()})
+    return [(_text(r.get("title", "")), r.get("url", ""), _text(r.get("description") or ""))
+            for r in (data.get("web") or {}).get("results", []) if r.get("url")]
+
+
+def search_duckduckgo(query, language=""):
+    request = Request("https://html.duckduckgo.com/html/?q=" + quote_plus(query),
+                      headers={"User-Agent": USER_AGENT})
+    with urlopen(request, timeout=12) as response:
+        page = response.read().decode("utf-8", errors="replace")
+    if "anomaly" in page and "result__a" not in page:
+        raise SearchBlocked()
+    titles = re.findall(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', page, re.S)
+    snippets = re.findall(r'class="result__snippet"[^>]*>(.*?)</a>', page, re.S)
+    results = []
+    for i, (href, title) in enumerate(titles):
+        link = unquote(parse_qs(urlparse(href).query).get("uddg", [href])[0])
+        if "duckduckgo.com/y.js" in link or "ad_domain=" in link:
+            continue   # anúncio
+        results.append((_text(title), link, _text(snippets[i]) if i < len(snippets) else ""))
+    return results
+
+
+def search_backends():
+    """[(nome, função)] na ordem: SearXNG e Brave (se configurados), DuckDuckGo de reserva."""
+    language = search_config.get("language", "")
+    backends = []
+    if (search_config.get("searxng_url") or "").strip():
+        backends.append(("SearXNG", lambda q: search_searxng(q, search_config["searxng_url"], language)))
+    if (search_config.get("brave_api_key") or "").strip():
+        backends.append(("Brave", lambda q: search_brave(q, search_config["brave_api_key"], language)))
+    backends.append(("DuckDuckGo", lambda q: search_duckduckgo(q, language)))
+    return backends
 
 
 def web_search(query, open_browser=False, browser=None):
@@ -247,37 +326,47 @@ def web_search(query, open_browser=False, browser=None):
         else:
             launch(["xdg-open", search_url])
             opened = "Opened the search in the default browser on the user's screen."
-    try:
-        request = Request("https://html.duckduckgo.com/html/?q=" + quote_plus(query),
-                          headers={"User-Agent": USER_AGENT})
-        with urlopen(request, timeout=12) as response:
-            page = response.read().decode("utf-8", errors="replace")
-    except Exception as error:
-        return f"Search failed: {error}"
-
     prefix = f"{opened} " if opened else ""
-    if "anomaly" in page and "result__a" not in page:
-        # Verificação anti-robô do buscador: não tentamos contornar
-        hint = (" Search with the browser on your own desktop instead "
-                f"(computer action=open_url, url=https://duckduckgo.com/?q={quote_plus(query)}); "
-                "if that page also asks for human verification, stop and tell the user."
-                if desktop is not None and allow_computer else "")
-        return prefix + "The search engine is asking for human verification right now, so no results." + hint
 
-    titles = re.findall(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', page, re.S)
-    snippets = re.findall(r'class="result__snippet"[^>]*>(.*?)</a>', page, re.S)
-    results = []
-    for i, (href, title) in enumerate(titles):
-        link = unquote(parse_qs(urlparse(href).query).get("uddg", [href])[0])
-        if "duckduckgo.com/y.js" in link or "ad_domain=" in link:
-            continue   # anúncio
-        snippet = _text(snippets[i]) if i < len(snippets) else ""
-        results.append(f"{len(results) + 1}. {_text(title)} — {link}\n   {snippet}")
-        if len(results) == 5:
+    errors, blocked, found = [], False, None
+    for name, backend in search_backends():
+        try:
+            found = backend(query)
             break
+        except SearchBlocked:
+            blocked = True
+        except Exception as error:
+            errors.append(f"{name}: {error}")
+    if found is None:
+        if blocked:
+            hint = (" Search with the browser on your own desktop instead "
+                    f"(computer action=open_url, url=https://duckduckgo.com/?q={quote_plus(query)}); "
+                    "if that page also asks for human verification, stop and tell the user."
+                    if desktop is not None and allow_computer else "")
+            return prefix + "The search engine is asking for human verification right now, so no results." + hint
+        return prefix + "Search failed: " + "; ".join(errors)
+
+    results = [f"{i + 1}. {title} — {link}\n   {snippet}"
+               for i, (title, link, snippet) in enumerate(found[:SEARCH_RESULTS])]
     if not results:
         return prefix + "The search returned no results."
-    return prefix + "Results:\n" + "\n".join(results)
+    return (prefix + "Results:\n" + "\n".join(results)
+            + "\nTo get details from a result (prices, specs, text), call read_page with its URL.")
+
+
+def read_page(url, query=None):
+    """Texto de uma página pública por HTTP (sem abrir nada na tela)."""
+    language = search_config.get("language", "pt")
+    try:
+        return web.fetch_page(url, query, language)
+    except web.PageError as error:
+        hint = (" Open it in the browser on your own desktop (computer action=open_url) and then use "
+                "computer action=read to get its text."
+                if desktop is not None and allow_computer else "")
+        if "human verification" in str(error):
+            hint = " Do not try to get around it; use another result" + \
+                   (" or open it on your own desktop; if it asks there too, tell the user." if hint else ".")
+        return f"Could not read the page: {error}.{hint}"
 
 
 # ==========================================
@@ -692,6 +781,7 @@ def _capture():
 
 def reset_task():
     """Começo de um novo pedido: esquece o histórico de ações repetidas."""
+    LAST_VIRTUAL_URL.clear()
     RECENT.clear()
     USER_OPENS.clear()
     CALL_CACHE.clear()
@@ -728,13 +818,13 @@ def _launch_virtual(name=None, url=None):
 
 
 def computer(action, x=None, y=None, text=None, keys=None, direction=None, amount=None,
-             to_x=None, to_y=None, name=None, url=None):
+             to_x=None, to_y=None, name=None, url=None, query=None):
     """A IA usa a área de trabalho virtual dela, com mouse, teclado e cursor próprios."""
     if not allow_computer:
         return "Using the computer is disabled in the settings."
     if desktop is None:
         return "The AI desktop is not available on this system."
-    signature = json.dumps([action, x, y, text, keys, direction, to_x, to_y, name, url])
+    signature = json.dumps([action, x, y, text, keys, direction, to_x, to_y, name, url, query])
     previous = RECENT[-(REPEAT_LIMIT - 1):]
     if (action != "screenshot" and len(previous) == REPEAT_LIMIT - 1
             and all(sig == signature and shot == SCREEN.get("hash") for sig, shot in previous)):
@@ -742,21 +832,39 @@ def computer(action, x=None, y=None, text=None, keys=None, direction=None, amoun
         return ("You already did exactly this several times and the screen did not change. Do not repeat "
                 "it: look at the latest screenshot and try something different, or stop and tell the user "
                 "what is blocking you.")
-    result = _computer(action, x, y, text, keys, direction, amount, to_x, to_y, name, url)
+    result = _computer(action, x, y, text, keys, direction, amount, to_x, to_y, name, url, query)
     RECENT.append((signature, SCREEN.get("hash")))
     del RECENT[:-REPEAT_LIMIT]
     return result
 
 
-def _computer(action, x, y, text, keys, direction, amount, to_x, to_y, name, url):
+def _read_virtual_page(query):
+    """Texto da aba do navegador da área da IA pelo DevTools: sem captura nem modelo de visão."""
+    from .vdesk import PROFILE_DIR
+    try:
+        return web.read_browser_page(PROFILE_DIR, LAST_VIRTUAL_URL.get("url"), query)
+    except (web.PageError, OSError, ValueError) as error:
+        return f"Could not read the page text: {error}. Use action=screenshot to look at it instead."
+
+
+LAST_VIRTUAL_URL = {}
+
+
+def _computer(action, x, y, text, keys, direction, amount, to_x, to_y, name, url, query=None):
     action = re.sub(r"[^a-z_]", "", str(action or "").lower())
     try:
+        if action == "read":
+            return _read_virtual_page(query or text)
         if action == "open_url" and not (url or "").strip():
             raise DesktopError("url is required for open_url (to just start an app, use action=open_app)")
         if action in ("open_app", "open_url"):
             app, done = _launch_virtual(name=name, url=url if action == "open_url" else None)
             if app is None:
                 return done
+            if action == "open_url":
+                LAST_VIRTUAL_URL["url"] = url.strip() if re.match(r"^[a-z]+://", url.strip()) \
+                    else "https://" + url.strip()
+                done += " (to get the page text and links, use action=read: faster than screenshots)"
             time.sleep(3.5)  # o app precisa abrir antes da captura
         elif action == "screenshot" or not SCREEN["width"]:
             path = _capture()
@@ -841,6 +949,12 @@ def tools():
                "open_browser": {"type": "boolean", "description": "true if the user asked to open/show the search in the browser"},
                "browser": {"type": "string", "description": "Browser requested by the user, e.g. Brave or Firefox."}},
               ["query"]),
+        _tool("read_page", "Read a public web page yourself and get its text, tables and links, without "
+                           "opening anything on any screen. Use it on search result URLs to get prices, specs, "
+                           "articles and other details. query focuses a long page on the parts you need.",
+              {"url": {"type": "string"},
+               "query": {"type": "string", "description": "Optional words to look for, e.g. RTX 4070 preço"}},
+              ["url"]),
         _tool("open_url", "Open a website or web page. A site's homepage can be opened directly. "
                   "For a specific page, channel or video, search first and use the exact URL from a result.",
               {"url": {"type": "string", "description": "Site address, e.g. youtube.com or https://github.com"},
@@ -892,10 +1006,12 @@ def tools():
             "action=open_app (name); it starts empty and its browser is not logged in to the user's accounts. "
             "Every action returns a new screenshot; look at it before the next step. x and y go from 0 to 1000 "
             "relative to the latest screenshot (0,0 top-left), pointing at the center of the element. Click a "
-            "text field before typing. Use key for shortcuts and special keys (enter, tab, esc, ctrl+l…).",
-            {"action": {"type": "string", "enum": ["open_url", "open_app", "screenshot", "click", "double_click",
-                                                   "right_click", "middle_click", "move", "drag", "type", "key",
-                                                   "scroll"]},
+            "text field before typing. Use key for shortcuts and special keys (enter, tab, esc, ctrl+l…). "
+            "action=read returns the text and links of the page open in your browser, much faster than "
+            "scrolling through screenshots: use it to read, and screenshots to find where to click.",
+            {"action": {"type": "string", "enum": ["open_url", "open_app", "read", "screenshot", "click",
+                                                   "double_click", "right_click", "middle_click", "move", "drag",
+                                                   "type", "key", "scroll"]},
              "url": {"type": "string", "description": "Address for action=open_url"},
              "name": {"type": "string", "description": "App name for action=open_app (or browser for open_url)"},
              "x": {"type": "integer", "description": "0-1000, horizontal position on the latest screenshot"},
@@ -904,7 +1020,8 @@ def tools():
              "keys": {"type": "string", "description": "Key or combination for action=key, e.g. enter, ctrl+l"},
              "direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
              "amount": {"type": "integer", "description": "Scroll steps, default 5"},
-             "to_x": {"type": "integer"}, "to_y": {"type": "integer"}},
+             "to_x": {"type": "integer"}, "to_y": {"type": "integer"},
+             "query": {"type": "string", "description": "For action=read: optional words to focus on"}},
             ["action"]))
     if allow_commands:
         result.append(_tool(
@@ -922,7 +1039,7 @@ FUNCTIONS = {
     "edit_project_files": edit_project_files,
     "media_control": media_control, "take_screenshot": take_screenshot,
     "lock_screen": lock_screen, "run_command": run_command, "computer": computer,
-    "read_file": read_file, "write_file": write_file,
+    "read_file": read_file, "write_file": write_file, "read_page": read_page,
 }
 
 
@@ -953,6 +1070,8 @@ def describe(name, arguments):
             return f"key {get('keys', '')}"
         if action == "scroll":
             return f"scroll {get('direction', 'down')}"
+        if action == "read":
+            return "read page"
         if action in ("open_url", "open_app"):
             return _short(f"{action} {get('url') or get('name') or ''}")
         if action == "drag":
@@ -966,6 +1085,8 @@ def describe(name, arguments):
         return f"{name} {get('name', '')}"
     if name == "open_url":
         return _short(f"open_url {get('url', '')}")
+    if name == "read_page":
+        return _short(f"read_page {get('url', '')}")
     if name in ("read_file", "write_file"):
         return _short(f"{name} {get('path', '')}")
     if name == "open_folder":

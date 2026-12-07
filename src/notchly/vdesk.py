@@ -493,9 +493,14 @@ def isolated_args(argv, name):
     if "flatpak" in joined:
         return argv
     program = Path(argv[0]).name.lower() if argv else ""
-    if any(word in joined for word in CHROMIUM_FAMILY) or any(program.startswith(a) for a in ELECTRON_APPS):
-        return argv + [f"--user-data-dir={profile}", "--ozone-platform=x11", "--no-first-run",
-                       "--no-default-browser-check", "--password-store=basic"]
+    chromium_args = [f"--user-data-dir={profile}", "--ozone-platform=x11", "--no-first-run",
+                     "--no-default-browser-check", "--password-store=basic"]
+    if any(program.startswith(a) for a in ELECTRON_APPS):
+        return argv + chromium_args
+    if any(word in joined for word in CHROMIUM_FAMILY):
+        # DevTools só em 127.0.0.1, porta aleatória (gravada em <perfil>/DevToolsActivePort):
+        # a IA lê o texto da página sem precisar de capturas de tela (web.read_browser_page)
+        return argv + chromium_args + ["--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1"]
     if "firefox" in joined or "librewolf" in joined or "zen" in joined:
         return argv + ["--profile", str(profile), "--no-remote"]
     return argv

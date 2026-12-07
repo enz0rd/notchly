@@ -34,6 +34,8 @@ DEFAULTS = {
     "computer_control": True,            # área de trabalho própria da IA (Xephyr)
     "auto_update": True,                 # baixa e instala versões novas do GitHub
     "listen_any_language": True,         # entende fala nos 6 idiomas (+~1 s por pedido na CPU)
+    "searxng_url": "",                   # pesquisa: instância SearXNG com format=json (opcional)
+    "brave_api_key": "",                 # pesquisa: chave da API do Brave Search (opcional)
     "notch": True,
     "notch_monitor": "",
     "silence_seconds": 1.2,
@@ -61,6 +63,7 @@ def save(config):
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     tmp = CONFIG_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.chmod(0o600)   # pode ter a chave da API de pesquisa
     tmp.replace(CONFIG_FILE)
 
 

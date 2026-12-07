@@ -96,6 +96,9 @@ UI = {
         "notch": "Mostrar o notch animado no topo da tela",
         "notch_missing": "O notch precisa de gtk4-layer-shell no sistema e de um ambiente KDE, Hyprland, Sway ou similar.",
         "auto_update": "Buscar e instalar atualizações automaticamente",
+        "search_h": "Pesquisa na internet (opcional; sem isso usa o DuckDuckGo, que às vezes pede verificação)",
+        "searxng": "Endereço de uma instância SearXNG (ex.: http://localhost:8888)",
+        "brave_key": "Chave da API do Brave Search",
         "old_jarvis": "Desativar o Jarvis antigo que inicia com o sistema ({file})",
         "location": "A AppImage será copiada para {path}",
         "summary_h": "Pronto para instalar",
@@ -159,6 +162,9 @@ UI = {
         "notch": "Show the animated notch at the top of the screen",
         "notch_missing": "The notch needs gtk4-layer-shell and a KDE, Hyprland, Sway or similar desktop.",
         "auto_update": "Check for and install updates automatically",
+        "search_h": "Web search (optional; without it DuckDuckGo is used, which sometimes asks for verification)",
+        "searxng": "SearXNG instance address (e.g. http://localhost:8888)",
+        "brave_key": "Brave Search API key",
         "old_jarvis": "Disable the old Jarvis that starts with the system ({file})",
         "location": "The AppImage will be copied to {path}",
         "summary_h": "Ready to install",
@@ -222,6 +228,9 @@ UI = {
         "notch": "Mostrar el notch animado en la parte superior de la pantalla",
         "notch_missing": "El notch necesita gtk4-layer-shell y un escritorio KDE, Hyprland, Sway o similar.",
         "auto_update": "Buscar e instalar actualizaciones automáticamente",
+        "search_h": "Búsqueda en internet (opcional; sin esto se usa DuckDuckGo, que a veces pide verificación)",
+        "searxng": "Dirección de una instancia SearXNG (ej.: http://localhost:8888)",
+        "brave_key": "Clave de la API de Brave Search",
         "old_jarvis": "Desactivar el Jarvis antiguo que se inicia con el sistema ({file})",
         "location": "La AppImage se copiará a {path}",
         "summary_h": "Listo para instalar",
@@ -286,6 +295,9 @@ UI = {
         "notch": "Afficher le notch animé en haut de l'écran",
         "notch_missing": "Le notch nécessite gtk4-layer-shell et un bureau KDE, Hyprland, Sway ou similaire.",
         "auto_update": "Rechercher et installer les mises à jour automatiquement",
+        "search_h": "Recherche sur internet (facultatif ; sinon DuckDuckGo, qui demande parfois une vérification)",
+        "searxng": "Adresse d'une instance SearXNG (ex. : http://localhost:8888)",
+        "brave_key": "Clé de l'API Brave Search",
         "old_jarvis": "Désactiver l'ancien Jarvis qui démarre avec le système ({file})",
         "location": "L'AppImage sera copiée dans {path}",
         "summary_h": "Prêt à installer",
@@ -349,6 +361,9 @@ UI = {
         "notch": "Animierte Notch oben am Bildschirm anzeigen",
         "notch_missing": "Die Notch braucht gtk4-layer-shell und einen KDE-, Hyprland-, Sway- oder ähnlichen Desktop.",
         "auto_update": "Updates automatisch suchen und installieren",
+        "search_h": "Websuche (optional; sonst wird DuckDuckGo verwendet, das manchmal eine Prüfung verlangt)",
+        "searxng": "Adresse einer SearXNG-Instanz (z. B. http://localhost:8888)",
+        "brave_key": "Brave-Search-API-Schlüssel",
         "old_jarvis": "Den alten Jarvis deaktivieren, der mit dem System startet ({file})",
         "location": "Die AppImage wird nach {path} kopiert",
         "summary_h": "Bereit zur Installation",
@@ -412,6 +427,9 @@ UI = {
         "notch": "Mostra il notch animato in cima allo schermo",
         "notch_missing": "Il notch richiede gtk4-layer-shell e un desktop KDE, Hyprland, Sway o simile.",
         "auto_update": "Cerca e installa gli aggiornamenti automaticamente",
+        "search_h": "Ricerca su internet (facoltativa; altrimenti si usa DuckDuckGo, che a volte chiede una verifica)",
+        "searxng": "Indirizzo di un'istanza SearXNG (es.: http://localhost:8888)",
+        "brave_key": "Chiave dell'API di Brave Search",
         "old_jarvis": "Disattiva il vecchio Jarvis che si avvia con il sistema ({file})",
         "location": "L'AppImage verrà copiata in {path}",
         "summary_h": "Pronto per l'installazione",
@@ -840,6 +858,13 @@ class Wizard(Gtk.ApplicationWindow):
         if not has_layer:
             box.append(label(T["notch_missing"], "hint"))
 
+        box.append(label(T["search_h"], "hint", wrap=True))
+        self.searxng_entry = Gtk.Entry(text=self.cfg.get("searxng_url", ""), placeholder_text=T["searxng"])
+        self.brave_entry = Gtk.PasswordEntry(text=self.cfg.get("brave_api_key", ""), show_peek_icon=True,
+                                             placeholder_text=T["brave_key"])
+        box.append(self.searxng_entry)
+        box.append(self.brave_entry)
+
         self.old_autostart = old_jarvis_autostart()
         self.old_cb = None
         if self.old_autostart:
@@ -1190,6 +1215,8 @@ class Wizard(Gtk.ApplicationWindow):
             "computer_control": self.computer_cb.get_active(),
             "notch": self.notch_cb.get_active(),
             "auto_update": self.update_cb.get_active(),
+            "searxng_url": self.searxng_entry.get_text().strip(),
+            "brave_api_key": self.brave_entry.get_text().strip(),
         })
         return cfg
 
