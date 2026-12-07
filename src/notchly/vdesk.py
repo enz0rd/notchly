@@ -25,6 +25,7 @@ import sys
 import threading
 import time
 import zlib
+from html import escape
 from pathlib import Path
 
 import numpy as np
@@ -34,6 +35,12 @@ from . import config
 WIDTH, HEIGHT = 1600, 900
 TITLE = "Notchly — área de trabalho da IA"
 PROFILE_DIR = config.DATA_DIR / "virtual-desktop"
+BUS_DIR = config.DATA_DIR / "virtual-desktop-bus"
+SESSION_CONFS = ("/usr/share/dbus-1/session.conf", "/etc/dbus-1/session.conf")
+# Serviços que não podem ser ativados no D-Bus privado da área da IA: daemons de
+# notificação (swaync, mako, plasmashell…) só funcionam no compositor do usuário e,
+# ativados lá dentro (sem Wayland), abortam e geram core dump.
+BLOCKED_SERVICES = ("org.freedesktop.Notifications",)
 
 XC_LEFT_PTR = 68
 CURSOR_RGB = (0x22, 0xd3, 0xee)      # mesma cor do cursor do notch
@@ -144,6 +151,31 @@ def write_xauthority(path, display_number, cookie):
              + field(b"MIT-MAGIC-COOKIE-1") + field(cookie))
     Path(path).write_bytes(entry)
     os.chmod(path, 0o600)
+
+
+def private_bus_config():
+    """Configuração do D-Bus privado: igual à sessão padrão, mas com uma pasta de
+    serviços nossa na frente (a primeira pasta vence) que troca os serviços
+    bloqueados por um que falha na hora. Os apps recebem "serviço indisponível"."""
+    services = BUS_DIR / "services"
+    services.mkdir(parents=True, exist_ok=True)
+    for name in BLOCKED_SERVICES:
+        (services / f"{name}.service").write_text(
+            f"[D-BUS Service]\nName={name}\nExec=/bin/false\n")
+    base = next((c for c in SESSION_CONFS if Path(c).is_file()), None)
+    if base:
+        body = f"  <include>{escape(base)}</include>"
+    else:
+        body = ("  <type>session</type>\n  <listen>unix:tmpdir=/tmp</listen>\n  <auth>EXTERNAL</auth>\n"
+                "  <standard_session_servicedirs/>\n  <policy context=\"default\">\n"
+                "    <allow send_destination=\"*\" eavesdrop=\"true\"/>\n    <allow eavesdrop=\"true\"/>\n"
+                "    <allow own=\"*\"/>\n  </policy>")
+    conf = BUS_DIR / "session.conf"
+    conf.write_text(
+        '<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"\n'
+        ' "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">\n'
+        f"<busconfig>\n  <servicedir>{escape(str(services))}</servicedir>\n{body}\n</busconfig>\n")
+    return conf
 
 
 class VirtualDesktop:
@@ -325,7 +357,10 @@ class VirtualDesktop:
         self.start()
         argv = list(argv)
         if shutil.which("dbus-run-session"):
-            argv = ["dbus-run-session", "--"] + argv
+            try:
+                argv = ["dbus-run-session", f"--config-file={private_bus_config()}", "--"] + argv
+            except OSError:
+                argv = ["dbus-run-session", "--"] + argv
         subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True, env=self.env())
 
