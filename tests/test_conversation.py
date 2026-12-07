@@ -590,6 +590,97 @@ class ActionDetailTests(unittest.TestCase):
         self.assertEqual(details[-1], "")
 
 
+class TaskBehaviourTests(unittest.TestCase):
+    """Problemas vistos num teste real: abas demais, páginas erradas, frases repetidas."""
+
+    def setUp(self):
+        actions.reset_task()
+
+    def fake_page(self, page):
+        response = Mock()
+        response.read.return_value = page.encode()
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        return patch.object(actions, "urlopen", return_value=response)
+
+    RESULTS = ('<a class="result__a" href="https://duckduckgo.com/y.js?ad_domain=loja.com">Anúncio</a>'
+               '<a class="result__snippet">compre</a>'
+               '<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fkabum.com.br%2Frtx">RTX 4070</a>'
+               '<a class="result__snippet">R$ 4.399</a>')
+
+    def test_search_opens_the_users_browser_only_once_per_request(self):
+        with self.fake_page(self.RESULTS), patch.object(actions, "launch") as launch:
+            first = actions.web_search("rtx 4070", open_browser=True)
+            second = actions.web_search("rtx 4070 preço", open_browser=True)
+            actions.reset_task()
+            actions.web_search("outra coisa", open_browser=True)
+        self.assertEqual(launch.call_count, 2)
+        self.assertIn("user's screen", first)
+        self.assertIn("already shown", second)
+
+    def test_search_skips_ads(self):
+        with self.fake_page(self.RESULTS):
+            result = actions.web_search("rtx 4070")
+        self.assertNotIn("y.js", result)
+        self.assertIn("1. RTX 4070 — https://kabum.com.br/rtx", result)
+
+    def test_bot_check_is_reported_not_bypassed(self):
+        page = '<img src="anomaly/images/challenge/x.jpg"><script src="anomaly.js"></script>'
+        with self.fake_page(page), patch.object(actions, "desktop", FakeDesktop()), \
+                patch.object(actions, "allow_computer", True):
+            result = actions.web_search("rtx 4070")
+        self.assertIn("human verification", result)
+        self.assertIn("computer action=open_url", result)
+
+    def test_open_url_on_the_users_screen_says_the_model_cannot_read_it(self):
+        with patch.object(actions, "launch"):
+            self.assertIn("cannot see or read", actions.open_url("kabum.com.br"))
+
+    def test_virtual_open_url_needs_an_address(self):
+        with patch.object(actions, "desktop", FakeDesktop()), patch.object(actions, "allow_computer", True):
+            result = actions.computer("open_url", name="Brave")
+        self.assertIn("url is required", result)
+
+    def test_repeated_sentences_are_not_spoken_twice(self):
+        said = []
+        feed = tts.SentenceFeed(said)
+        feed.add("Vou pesquisar os preços da RTX 4070 agora. ")
+        feed.add("Vou pesquisar os preços da RTX 4070 agora mesmo. ")
+        feed.add("Encontrei três lojas com bons preços. ")
+        feed.close()
+        self.assertEqual(list(feed.sentences(threading.Event())),
+                         ["Vou pesquisar os preços da RTX 4070 agora.", "Encontrei três lojas com bons preços."])
+
+    def test_only_first_narration_and_final_answer_are_spoken(self):
+        assistant = object.__new__(Assistant)
+        assistant.cfg = {"ollama_model": "test", "ollama_url": "http://localhost"}
+        assistant.lang = {"prompt_name": "Portuguese"}
+        assistant.name = "Test"
+        assistant.conversation = []
+        assistant.text = {"thinking": "thinking", "actions": {}, "llm_error": "error", "tool_limit": "x"}
+        assistant.notch = Mock()
+        assistant.interrupted = False
+        spoken = capture_speech(assistant)
+        call = {"function": {"name": "test_tool", "arguments": {}}}
+        rounds = iter([
+            ("Vou pesquisar os preços da placa para você. ", [call]),
+            ("Agora vou abrir o site da loja para comparar. ", [call]),
+            ("Vou pesquisar os preços da placa para você. ", [call]),
+            ("A mais barata custa quatro mil reais. ", []),
+        ])
+
+        def chat(messages, enable_tools=True, on_text=None):
+            text, calls = next(rounds)
+            on_text(text)
+            return {"role": "assistant", "content": text, "tool_calls": calls}
+
+        assistant.chat = chat
+        with patch.object(actions, "call", return_value="ok"):
+            assistant.ask("pesquise a placa")
+        self.assertEqual(spoken, ["Vou pesquisar os preços da placa para você.",
+                                  "A mais barata custa quatro mil reais."])
+
+
 class VirtualDesktopClientTests(unittest.TestCase):
     def test_closed_window_is_an_error_not_a_crash(self):
         from notchly import vdesk

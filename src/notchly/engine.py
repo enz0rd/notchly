@@ -239,12 +239,14 @@ class Speech:
     chegam. finish() espera a fala terminar (ou ser interrompida).
     """
 
-    def __init__(self, assistant, interruptible=True):
+    def __init__(self, assistant, interruptible=True, hold=False, said=None):
+        """hold: só fala em finish(), para descartar o texto se vier uma ação (cancel)."""
         from . import tts
 
         self.assistant = assistant
         self.interruptible = interruptible
-        self.feed = tts.SentenceFeed()
+        self.hold = hold
+        self.feed = tts.SentenceFeed(said)
         self.stop = threading.Event()
         self.thread = None
 
@@ -261,7 +263,7 @@ class Speech:
         if self.stopped:
             return False
         self.feed.add(delta)
-        if self.thread is None and self.feed.ready:
+        if self.thread is None and self.feed.ready and not self.hold:
             self._start()
         return True
 
@@ -558,11 +560,19 @@ class Assistant:
                 "screenshot, continue until it is done, then tell the user the result. When the user only wants "
                 "something opened for themselves, use open_app or open_url instead (those open on their screen). "
                 "Before anything irreversible (sending a message, buying, deleting, submitting a form) stop and "
-                "ask the user to confirm in your reply instead of doing it.\n"
+                "ask the user to confirm in your reply instead of doing it. If a page asks for a CAPTCHA or "
+                "human verification, do not try to solve it: stop and tell the user.\n"
                 if actions.allow_computer and actions.desktop is not None else ""
             )
             + "To see what is on the user's own screen, call take_screenshot and inspect its attached image.\n" +
-            "If the user asks to show or search in a named browser, call web_search with open_browser=true and pass that browser name.\n"
+            "Open things on the user's screen (open_url, or web_search with open_browser=true and the browser "
+            "they named) only when they ask to see it, and only once per request: you cannot read pages opened "
+            "there. To gather information, use web_search results"
+            + (" or your own desktop" if actions.allow_computer and actions.desktop is not None else "") + ".\n"
+            "While working on a task, do not narrate each step: at most one short sentence before starting, "
+            "and never repeat something you already said.\n"
+            "Terminal commands run without a terminal: never use interactive programs like nano or vim; write "
+            "files with non-interactive commands.\n"
             "For a specific page, channel, video or item, search first, then open only the exact URL from a search result. "
             "Never invent or guess a URL or page path. A request to open a site's homepage may use open_url directly.\n"
             "Only say you did something if the tool confirmed it. If a tool fails, say so.\n"
@@ -637,6 +647,7 @@ class Assistant:
 
     def ask(self, user_text):
         actions.reset_task()
+        self.said = []
         self.task_watch = None
         self.current_speech = None
         try:
@@ -665,9 +676,13 @@ class Assistant:
             watch[0].set()
             watch[1].join(timeout=1)
 
-    def new_speech(self):
+    def new_speech(self, hold=False):
         # Com o detector da tarefa ativo, a fala não abre um segundo leitor do microfone
-        speech = Speech(self, interruptible=getattr(self, "task_watch", None) is None)
+        said = getattr(self, "said", None)
+        if hold and said is not None:
+            said = list(said)   # texto retido pode ser descartado: não conta como já falado
+        speech = Speech(self, interruptible=getattr(self, "task_watch", None) is None,
+                        hold=hold, said=said)
         self.current_speech = speech
         return speech
 
@@ -691,7 +706,9 @@ class Assistant:
                     answer = (message.get("content") or "").strip() or self.text["tool_limit"]
                     break
                 rounds += 1
-                speech = self.new_speech()
+                # Depois da primeira ação, o texto antes de cada nova ação não é falado
+                # (o notch já mostra o comando); só a resposta final
+                speech = self.new_speech(hold=rounds > 1)
                 message = self.chat(messages, on_text=speech.add)
                 if self.interrupted:
                     speech.cancel()
@@ -701,7 +718,10 @@ class Assistant:
                     answer = (message.get("content") or "").strip()
                     break
                 # Algum comentário antes da ação ("vou abrir...") termina de ser falado antes de agir
-                speech.finish()
+                if speech.hold:
+                    speech.cancel()
+                else:
+                    speech.finish()
                 if self.interrupted:
                     return
                 speech = None

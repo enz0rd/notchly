@@ -215,10 +215,15 @@ def open_url(url, browser=None):
             launch(["gtk-launch", app["id"], url])
         else:
             return "No launcher tool (gio or gtk-launch) available to choose the browser."
-        return f"Opened {host} in {app['name']}."
+        return f"Opened {host} in {app['name']} on the user's screen.{SCREEN_NOTE}"
 
     launch(["xdg-open", url])
-    return f"Opened {host} in the default browser."
+    return f"Opened {host} in the default browser on the user's screen.{SCREEN_NOTE}"
+
+
+SCREEN_NOTE = (" You cannot see or read pages opened on the user's screen; to read a page yourself, use "
+               "your own desktop (computer action=open_url).")
+USER_OPENS = set()      # buscas já abertas na tela do usuário neste pedido
 
 
 def _text(fragment):
@@ -227,13 +232,17 @@ def _text(fragment):
 
 def web_search(query, open_browser=False, browser=None):
     opened = ""
-    if open_browser:
+    if open_browser and "search" in USER_OPENS:
+        # Modelos pequenos pedem open_browser em toda busca e enchem o navegador de abas
+        opened = "(The search was already shown to the user in this request; results only.)"
+    elif open_browser:
+        USER_OPENS.add("search")
         search_url = "https://duckduckgo.com/?q=" + quote_plus(query)
         if browser:
             opened = open_url(search_url, browser)
         else:
             launch(["xdg-open", search_url])
-            opened = "Opened the search in the default browser."
+            opened = "Opened the search in the default browser on the user's screen."
     try:
         request = Request("https://html.duckduckgo.com/html/?q=" + quote_plus(query),
                           headers={"User-Agent": USER_AGENT})
@@ -242,16 +251,28 @@ def web_search(query, open_browser=False, browser=None):
     except Exception as error:
         return f"Search failed: {error}"
 
+    prefix = f"{opened} " if opened else ""
+    if "anomaly" in page and "result__a" not in page:
+        # Verificação anti-robô do buscador: não tentamos contornar
+        hint = (" Search with the browser on your own desktop instead "
+                f"(computer action=open_url, url=https://duckduckgo.com/?q={quote_plus(query)}); "
+                "if that page also asks for human verification, stop and tell the user."
+                if desktop is not None and allow_computer else "")
+        return prefix + "The search engine is asking for human verification right now, so no results." + hint
+
     titles = re.findall(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', page, re.S)
     snippets = re.findall(r'class="result__snippet"[^>]*>(.*?)</a>', page, re.S)
     results = []
-    for i, (href, title) in enumerate(titles[:5]):
+    for i, (href, title) in enumerate(titles):
         link = unquote(parse_qs(urlparse(href).query).get("uddg", [href])[0])
+        if "duckduckgo.com/y.js" in link or "ad_domain=" in link:
+            continue   # anúncio
         snippet = _text(snippets[i]) if i < len(snippets) else ""
-        results.append(f"{i + 1}. {_text(title)} — {link}\n   {snippet}")
+        results.append(f"{len(results) + 1}. {_text(title)} — {link}\n   {snippet}")
+        if len(results) == 5:
+            break
     if not results:
-        return "The search returned no results."
-    prefix = f"{opened} " if opened else ""
+        return prefix + "The search returned no results."
     return prefix + "Results:\n" + "\n".join(results)
 
 
@@ -565,6 +586,7 @@ def _capture():
 def reset_task():
     """Começo de um novo pedido: esquece o histórico de ações repetidas."""
     RECENT.clear()
+    USER_OPENS.clear()
     SCREEN.update(x=None, y=None)
 
 
@@ -620,6 +642,8 @@ def computer(action, x=None, y=None, text=None, keys=None, direction=None, amoun
 
 def _computer(action, x, y, text, keys, direction, amount, to_x, to_y, name, url):
     try:
+        if action == "open_url" and not (url or "").strip():
+            raise DesktopError("url is required for open_url (to just start an app, use action=open_app)")
         if action in ("open_app", "open_url"):
             app, done = _launch_virtual(name=name, url=url if action == "open_url" else None)
             if app is None:

@@ -6,6 +6,7 @@ frase a frase em segundo plano, para começar a tocar enquanto o resto ainda
 está sendo sintetizado.
 """
 
+import difflib
 import io
 import queue
 import re
@@ -21,6 +22,16 @@ SENTENCE_GAP = 0.12        # pausa entre frases (s)
 MIN_SENTENCE_CHARS = 28    # frases muito curtas são juntadas à seguinte
 MAX_SENTENCE_CHARS = 260
 FIRST_PIECE_CHARS = 30    # primeiro trecho pode terminar numa vírgula depois disso
+REPEAT_SIMILARITY = 0.8   # frases parecidas assim com uma já dita não são repetidas
+
+
+def _key(sentence):
+    return re.sub(r"[^\w ]+", "", sentence.lower()).strip()
+
+
+def is_repeat(sentence, said):
+    key = _key(sentence)
+    return any(difflib.SequenceMatcher(None, key, old).ratio() >= REPEAT_SIMILARITY for old in said)
 
 
 class SupertonicVoice:
@@ -125,7 +136,9 @@ class SentenceFeed:
     BOUNDARY = re.compile(r"[.!?…;:]\s|\n")
     FIRST_BOUNDARY = re.compile(r",\s")
 
-    def __init__(self):
+    def __init__(self, said=None):
+        # said: frases já faladas neste pedido (compartilhado entre as rodadas)
+        self.said = said if said is not None else []
         self.queue = queue.Queue()
         self.buffer = ""
         self.text = ""
@@ -170,9 +183,14 @@ class SentenceFeed:
             if i < len(parts) - 1:
                 self.in_code = not self.in_code
         piece = clean_for_speech(" ".join(spoken))
-        if re.search(r"\w", piece):
-            self.ready += 1
-            self.queue.put(piece)
+        if not re.search(r"\w", piece):
+            return
+        if is_repeat(piece, self.said):
+            print(f"Voz: frase repetida ignorada: {piece}", flush=True)
+            return
+        self.said.append(_key(piece))
+        self.ready += 1
+        self.queue.put(piece)
 
     def close(self):
         if self.closed:
