@@ -555,6 +555,41 @@ class FakeDesktop:
         raise AttributeError(name)
 
 
+class ActionDetailTests(unittest.TestCase):
+    def test_describes_the_exact_action(self):
+        d = actions.describe
+        self.assertEqual(d("run_command", {"command": "ls   -la ~"}), "$ ls -la ~")
+        self.assertEqual(d("run_command", '{"command": "df -h"}'), "$ df -h")
+        self.assertEqual(d("computer", {"action": "click", "x": 512, "y": 300}), "click (512, 300)")
+        self.assertEqual(d("computer", {"action": "type", "text": "olá"}), 'type "olá"')
+        self.assertEqual(d("computer", {"action": "key", "keys": "ctrl+l"}), "key ctrl+l")
+        self.assertEqual(d("open_url", {"url": "https://a.b"}), "open_url https://a.b")
+        self.assertEqual(d("web_search", {"query": "tempo"}), 'web_search "tempo"')
+        self.assertEqual(d("lock_screen", {}), "lock_screen")
+        self.assertTrue(d("run_command", {"command": "x" * 300}).endswith("…"))
+        self.assertLessEqual(len(d("run_command", {"command": "x" * 300})), actions.DETAIL_CHARS)
+
+    def test_notch_shows_action_and_clears_it(self):
+        assistant = object.__new__(Assistant)
+        assistant.cfg = {"ollama_model": "test", "ollama_url": "http://localhost"}
+        assistant.lang = {"prompt_name": "Portuguese"}
+        assistant.name = "Test"
+        assistant.conversation = []
+        assistant.text = {"thinking": "thinking", "actions": {}, "llm_error": "error", "tool_limit": "x"}
+        assistant.notch = Mock()
+        assistant.interrupted = False
+        spoken = capture_speech(assistant)
+        assistant.chat = Mock(side_effect=[
+            {"tool_calls": [{"function": {"name": "run_command", "arguments": {"command": "uptime"}}}]},
+            {"content": "Feito."}])
+        with patch.object(actions, "call", return_value="ok"):
+            assistant.ask("quanto tempo ligado?")
+        self.assertEqual(spoken, ["Feito."])
+        details = [c.args[0] for c in assistant.notch.detail.call_args_list]
+        self.assertIn("$ uptime", details)
+        self.assertEqual(details[-1], "")
+
+
 class VirtualDesktopClientTests(unittest.TestCase):
     def test_closed_window_is_an_error_not_a_crash(self):
         from notchly import vdesk

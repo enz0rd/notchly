@@ -783,6 +783,62 @@ FUNCTIONS = {
 }
 
 
+DETAIL_CHARS = 90
+
+
+def _short(value, limit=DETAIL_CHARS):
+    value = " ".join(str(value).split())
+    return value if len(value) <= limit else value[:limit - 1] + "…"
+
+
+def describe(name, arguments):
+    """Texto curto da ação para mostrar embaixo do notch (o comando exato, quando há um)."""
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments or "{}")
+        except ValueError:
+            arguments = {}
+    args = arguments if isinstance(arguments, dict) else {}
+    get = args.get
+    if name == "run_command":
+        return _short(f"$ {get('command', '')}")
+    if name == "computer":
+        action = get("action", "")
+        if action == "type":
+            return _short(f'type "{get("text", "")}"')
+        if action == "key":
+            return f"key {get('keys', '')}"
+        if action == "scroll":
+            return f"scroll {get('direction', 'down')}"
+        if action in ("open_url", "open_app"):
+            return _short(f"{action} {get('url') or get('name') or ''}")
+        if action == "drag":
+            return f"drag ({get('x')}, {get('y')}) → ({get('to_x')}, {get('to_y')})"
+        if get("x") is not None and get("y") is not None:
+            return f"{action} ({get('x')}, {get('y')})"
+        return action
+    if name == "web_search":
+        return _short(f'web_search "{get("query", "")}"')
+    if name in ("open_app", "close_app"):
+        return f"{name} {get('name', '')}"
+    if name == "open_url":
+        return _short(f"open_url {get('url', '')}")
+    if name == "open_folder":
+        return _short(f"open_folder {get('path', '')}")
+    if name == "create_project":
+        return _short(f"create_project {get('name', '')} ({len(get('files') or [])} files)")
+    if name == "edit_project_files":
+        files = [f.get("path", "") for f in (get("files") or []) if isinstance(f, dict)]
+        return _short(f"edit {get('directory', '')}: {', '.join(files)}")
+    if name == "set_volume":
+        if get("mute") is not None:
+            return f"set_volume mute={get('mute')}"
+        return f"set_volume {get('percent') if get('percent') is not None else get('change')}"
+    if name == "media_control":
+        return f"media {get('action', '')}"
+    return name
+
+
 def call(name, arguments):
     function = FUNCTIONS.get(name)
     if function is None:

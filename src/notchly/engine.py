@@ -123,6 +123,10 @@ class NotchClient:
     def state(self, state, text=None):
         self.send(state=state, text=text) if text is not None else self.send(state=state)
 
+    def detail(self, text):
+        """Ação em andamento, mostrada embaixo do notch ("" esconde)."""
+        self.send(detail=text)
+
     def level(self, value):
         self.send(level=round(float(value), 5))
 
@@ -262,6 +266,8 @@ class Speech:
         return True
 
     def _start(self):
+        # A ação anterior já terminou: a resposta falada tira o comando de baixo do notch
+        self.assistant.notch.detail("")
         self.thread = threading.Thread(
             target=self.assistant.play_speech,
             args=(self.feed, self.interruptible, self.stop), daemon=True)
@@ -637,6 +643,7 @@ class Assistant:
             self._ask(user_text)
         finally:
             self.stop_task_watch()
+            self.notch.detail("")
 
     def run_computer_action(self, arguments):
         """Ação na área da IA. Daqui até o fim do pedido, a frase de ativação cancela a tarefa."""
@@ -703,6 +710,7 @@ class Assistant:
                     function = call.get("function", {})
                     name, arguments = function.get("name", ""), function.get("arguments", {})
                     log(f"Ação: {name} {json.dumps(arguments, ensure_ascii=False)}")
+                    self.notch.detail(actions.describe(name, arguments))
                     self.notch.state("thinking", self.text["actions"].get(name, self.text["thinking"]))
                     if name == "computer":
                         used_computer = True

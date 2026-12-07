@@ -8,6 +8,7 @@ processo de voz. Recebe eventos JSON, um por linha, pela entrada padrão:
     {"state": "wake" | "listening" | "thinking" | "speaking" | "idle",
      "text": "rótulo opcional"}
     {"level": 0.034}          # RMS do áudio (microfone ou voz do Jarvis)
+    {"detail": "$ ls -la"}    # ação em andamento, mostrada embaixo do notch ("" esconde)
 
 Precisa de LD_PRELOAD apontando para libgtk4-layer-shell (o motor define).
 Teste visual do notch e cursor:  ./notch.py --demo (não envia cliques reais)
@@ -91,6 +92,8 @@ class Notch(Gtk.DrawingArea):
 
         self.state = "idle"
         self.label = ""
+        self.detail = ""
+        self.detail_alpha = Spring(0.0, omega=12.0, zeta=1.0)
 
         self.w = Spring(STATES["idle"]["w"])
         self.h = Spring(0.0)
@@ -128,6 +131,12 @@ class Notch(Gtk.DrawingArea):
         # Pequeno "chute" para o notch saltar ao mudar de forma
         self.h.velocity += 40.0 if cfg["h"] > self.h.value else 0.0
 
+    def set_detail(self, text):
+        text = " ".join(str(text or "").split())
+        if text:
+            self.detail = text
+        self.detail_alpha.target = 1.0 if text else 0.0
+
     def set_level(self, rms):
         # RMS -> 0..1 em escala de decibéis (fala normal fica no meio)
         db = 20.0 * math.log10(max(float(rms), 1e-6))
@@ -146,7 +155,7 @@ class Notch(Gtk.DrawingArea):
         steps = max(1, int(dt / (1 / 240)))
         sub = dt / steps
         for _ in range(steps):
-            for spring in (self.w, self.h, self.alpha, self.content):
+            for spring in (self.w, self.h, self.alpha, self.content, self.detail_alpha):
                 spring.step(sub)
         # Cor desliza para a cor do estado
         t = 1.0 - math.exp(-dt * 6.0)
@@ -173,6 +182,7 @@ class Notch(Gtk.DrawingArea):
             self.state == "idle"
             and self.alpha.settled
             and self.alpha.value < 0.01
+            and self.detail_alpha.value < 0.01
         )
         if not hidden:
             self.queue_draw()
@@ -231,6 +241,8 @@ class Notch(Gtk.DrawingArea):
         cr.set_source(border)
         cr.set_line_width(1.0)
         cr.stroke()
+
+        self.draw_detail(cr, cx, h, alpha, r, g, b)
 
         content = min(max(self.content.value, 0.0), 1.0) * alpha
         if content < 0.01:
@@ -291,6 +303,35 @@ class Notch(Gtk.DrawingArea):
         cr.set_source_rgba(1, 1, 1, 0.9 * alpha)
         PangoCairo.show_layout(cr, layout)
         return tw
+
+    def draw_detail(self, cr, cx, h, alpha, r, g, b):
+        """Pílula embaixo do notch com a ação que está sendo executada."""
+        fade = min(max(self.detail_alpha.value, 0.0), 1.0) * alpha
+        if fade < 0.01 or not self.detail:
+            return
+        layout = PangoCairo.create_layout(cr)
+        layout.set_font_description(Pango.FontDescription.from_string("JetBrains Mono, Monospace 9.5"))
+        layout.set_text(self.detail, -1)
+        pad_x, pad_y = 12, 5
+        layout.set_width(int((SURFACE_W - 24 - pad_x * 2) * Pango.SCALE))
+        layout.set_ellipsize(Pango.EllipsizeMode.END)
+        layout.set_single_paragraph_mode(True)
+        tw, th = layout.get_pixel_size()
+        pw, ph = tw + pad_x * 2, th + pad_y * 2
+        x, y = cx - pw / 2, h + 8 - (1.0 - fade) * 6   # desce um pouco ao aparecer
+        rad = ph / 2
+        cr.new_sub_path()
+        cr.arc(x + rad, y + rad, rad, math.pi / 2, math.pi * 1.5)
+        cr.arc(x + pw - rad, y + rad, rad, -math.pi / 2, math.pi / 2)
+        cr.close_path()
+        cr.set_source_rgba(0, 0, 0, 0.9 * fade)
+        cr.fill_preserve()
+        cr.set_source_rgba(r, g, b, 0.35 * fade)
+        cr.set_line_width(1.0)
+        cr.stroke()
+        cr.move_to(x + pad_x, y + pad_y)
+        cr.set_source_rgba(mix(r, 1, 0.6), mix(g, 1, 0.6), mix(b, 1, 0.6), 0.95 * fade)
+        PangoCairo.show_layout(cr, layout)
 
     def draw_wave(self, cr, x0, x1, mid, h, alpha, r, g, b):
         span = x1 - x0
@@ -551,6 +592,8 @@ class NotchApp(Gtk.Application):
             self.notch.set_state(message["state"], message.get("text"))
         if "level" in message:
             self.notch.set_level(message["level"])
+        if "detail" in message:
+            self.notch.set_detail(message["detail"])
         if "cursor" in message:
             self.cursor.set_cursor(message["cursor"])
         return GLib.SOURCE_REMOVE
@@ -584,6 +627,7 @@ class NotchApp(Gtk.Application):
             index[0] += 1
             if state:
                 self.notch.set_state(state)
+                self.notch.set_detail("$ df -h /home" if state == "thinking" else "")
             GLib.timeout_add(int(delay * 1000), next_state)
             return GLib.SOURCE_REMOVE
 
