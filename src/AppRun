@@ -99,6 +99,11 @@ run_loop() {
         echo "=== $(date '+%F %T') saiu (código $code) ===" >>"$LOG"
         case $code in
             0|2|3|130|143) break ;;   # normal, sem config, já rodando, Ctrl+C, SIGTERM
+            75)
+                # Versão nova instalada: abre o arquivo atualizado (esta cópia montada encerra)
+                echo "=== $(date '+%F %T') reiniciando na versão nova ===" >>"$LOG"
+                ( setsid env APPIMAGELAUNCHER_DISABLE=1 "$NOTCHLY_SELF" --run >/dev/null 2>&1 < /dev/null & )
+                break ;;
         esac
         # Reinicia após falhas, mas desiste se cair 5 vezes seguidas logo no início
         if [ $(( $(date +%s) - started )) -lt 30 ]; then crashes=$((crashes + 1)); else crashes=0; fi

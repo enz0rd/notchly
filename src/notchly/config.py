@@ -32,6 +32,8 @@ DEFAULTS = {
     "ollama_model": "qwen3.5:4b",
     "allow_commands": True,
     "computer_control": True,            # área de trabalho própria da IA (Xephyr)
+    "auto_update": True,                 # baixa e instala versões novas do GitHub
+    "listen_any_language": True,         # entende fala nos 6 idiomas (+~1 s por pedido na CPU)
     "notch": True,
     "notch_monitor": "",
     "silence_seconds": 1.2,

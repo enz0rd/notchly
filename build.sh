@@ -1,7 +1,12 @@
 #!/bin/bash
-# Monta dist/Notchly-x86_64.AppImage.
+# Monta dist/Notchly-x86_64.AppImage e, com as mesmas peças, os pacotes
+# dist/notchly_<versão>_amd64.deb e dist/notchly-<versão>-1.x86_64.rpm
+# (instalam em /opt/notchly, com o comando "notchly" e atalho no menu).
 #
 # Requisitos de build: bash, curl, git, cmake, gcc/g++, mksquashfs (squashfs-tools).
+# Para os pacotes: dpkg-deb (.deb) e rpmbuild (.rpm); sem eles o pacote é pulado.
+# Versão: última tag do git (v0.2.1 -> 0.2.1); para outra: VERSION=1.2.3 ./build.sh
+# Só alguns formatos: FORMATS="appimage deb" ./build.sh
 # Na primeira execução baixa para cache/ (versões fixas, com checksum quando possível):
 #   - Python portátil (python-build-standalone 3.14)
 #   - runtime type2 do AppImage
@@ -17,6 +22,9 @@ CACHE="$ROOT/cache"
 BUILD="$ROOT/build"
 APPDIR="$BUILD/AppDir"
 OUT="$ROOT/dist/Notchly-x86_64.AppImage"
+FORMATS="${FORMATS:-appimage deb rpm}"
+VERSION="${VERSION:-$(git -C "$ROOT" describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || true)}"
+VERSION="${VERSION:-0.0.0}"
 
 PYTHON_URL="https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.14.10%2B20261201-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
 PYTHON_SHA256="5fb0ad8fb10728de5e0edc7d70b816263cbeed6760cea9d0bcd9846fd2039589"
@@ -91,7 +99,7 @@ PIP=("$PY" -s -m pip install -q --no-warn-script-location --cache-dir "$CACHE/pi
 "$PY" -s -m pip uninstall -q -y pip
 find "$APPDIR/usr/python" -name "__pycache__" -type d -prune -exec rm -rf {} +
 rm -rf "$APPDIR/usr/python/lib/python3.14/test" "$APPDIR/usr/python/lib/python3.14/idlelib" \
-       "$APPDIR/usr/python/lib/python3.14/tkinter" "$APPDIR/usr/python/lib/"{tcl,tk,itcl,thread}* 2>/dev/null || true
+       "$APPDIR/usr/python/lib/python3.14/tkinter" "$APPDIR/usr/python/lib/"{tcl,tk,itcl,thread}* "$APPDIR/usr/python/lib/"lib{tcl,tk}*.so 2>/dev/null || true
 
 echo "==> Modelos do openWakeWord (hey jarvis, melspectrogram, embedding, VAD)"
 OWW_DST="$APPDIR/usr/python/lib/python3.14/site-packages/openwakeword/resources/models"
@@ -119,6 +127,8 @@ mkdir -p "$APPDIR/usr/app"
 cp -r "$SRC/notchly" "$SRC/run.py" "$APPDIR/usr/app/"
 find "$APPDIR/usr/app" -name "__pycache__" -type d -prune -exec rm -rf {} +
 chmod +x "$APPDIR/usr/app/notchly/"{notch,setup_wizard,tray}.py
+# Versão embutida: o atualizador compara com a última release do GitHub
+echo "$VERSION" > "$APPDIR/usr/app/notchly/VERSION"
 
 echo "==> Metadados da AppImage"
 install -m 755 "$SRC/AppRun" "$APPDIR/AppRun"
@@ -141,11 +151,127 @@ EOF
 echo "==> Teste rápido do Python embutido"
 "$PY" -s -E -c "import numpy, scipy, onnxruntime, vosk, piper, supertonic, num2words, openwakeword.model, openwakeword.vad; print('imports ok')"
 
-echo "==> SquashFS + runtime"
-rm -f "$BUILD/app.squashfs"
-mksquashfs "$APPDIR" "$BUILD/app.squashfs" -root-owned -noappend -comp zstd -Xcompression-level 19 -quiet
-cat "$CACHE/runtime-x86_64" "$BUILD/app.squashfs" > "$OUT.tmp"
-chmod +x "$OUT.tmp"
-mv -f "$OUT.tmp" "$OUT"
-du -h "$OUT"
-echo "Pronto: $OUT"
+wants() { [[ " $FORMATS " == *" $1 "* ]]; }
+DONE=()
+
+if wants appimage; then
+    echo "==> AppImage (SquashFS + runtime)"
+    rm -f "$BUILD/app.squashfs"
+    mksquashfs "$APPDIR" "$BUILD/app.squashfs" -root-owned -noappend -comp zstd -Xcompression-level 19 -quiet
+    cat "$CACHE/runtime-x86_64" "$BUILD/app.squashfs" > "$OUT.tmp"
+    chmod +x "$OUT.tmp"
+    mv -f "$OUT.tmp" "$OUT"
+    DONE+=("$OUT")
+fi
+
+# ---------- .deb e .rpm: o mesmo AppDir instalado em /opt/notchly ----------
+SUMMARY="Assistente de voz local com IA (Ollama) e notch animado"
+DESCRIPTION="Notchly ouve a frase de ativação, transcreve com whisper.cpp, responde com um
+modelo local do Ollama em voz natural e executa ações no computador, inclusive
+numa área de trabalho própria da IA. Tudo roda localmente."
+
+stage() {  # stage DESTINO: monta a árvore de arquivos que os pacotes instalam
+    local root="$1"
+    rm -rf "$root"
+    mkdir -p "$root/opt" "$root/usr/bin" "$root/usr/share/applications" \
+             "$root/usr/share/icons/hicolor/scalable/apps"
+    cp -a "$APPDIR" "$root/opt/notchly"
+    rm -f "$root/opt/notchly/.DirIcon" "$root/opt/notchly/notchly.desktop"
+    ln -s ../../opt/notchly/AppRun "$root/usr/bin/notchly"
+    cp "$SRC/notchly.svg" "$root/usr/share/icons/hicolor/scalable/apps/notchly.svg"
+    cat > "$root/usr/share/applications/notchly.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Notchly
+Comment=Assistente de voz local com IA (Ollama)
+Exec=notchly
+Icon=notchly
+Terminal=false
+Categories=Utility;Accessibility;
+Actions=configure;
+
+[Desktop Action configure]
+Name=Configurar Notchly
+Exec=notchly --setup
+DESKTOP
+}
+
+if wants deb; then
+    if command -v dpkg-deb >/dev/null; then
+        echo "==> Pacote .deb"
+        DEBROOT="$BUILD/deb"
+        stage "$DEBROOT"
+        mkdir -p "$DEBROOT/DEBIAN"
+        cat > "$DEBROOT/DEBIAN/control" <<CONTROL
+Package: notchly
+Version: $VERSION
+Architecture: amd64
+Maintainer: Notchly <noreply@github.com>
+Installed-Size: $(du -sk "$DEBROOT" | cut -f1)
+Recommends: python3-gi, gir1.2-gtk-4.0, gir1.2-gtk4layershell-1.0, pipewire-bin, xserver-xephyr
+Section: utils
+Priority: optional
+Homepage: https://github.com/enz0rd/notchly
+Description: $SUMMARY
+$(echo "$DESCRIPTION" | sed 's/^/ /')
+CONTROL
+        DEB="$ROOT/dist/notchly_${VERSION}_amd64.deb"
+        dpkg-deb --root-owner-group -Zzstd -z19 --build "$DEBROOT" "$DEB" >/dev/null
+        rm -rf "$DEBROOT"
+        DONE+=("$DEB")
+    else
+        echo "==> .deb pulado: dpkg-deb não encontrado"
+    fi
+fi
+
+if wants rpm; then
+    if command -v rpmbuild >/dev/null; then
+        echo "==> Pacote .rpm"
+        RPMTOP="$BUILD/rpm"
+        rm -rf "$RPMTOP"
+        mkdir -p "$RPMTOP"/{SPECS,RPMS,BUILD,BUILDROOT}
+        stage "$RPMTOP/tree"
+        # Binários prontos (Python portátil, whisper.cpp): sem debuginfo, strip,
+        # bytecompile nem dependências automáticas das bibliotecas embutidas
+        cat > "$RPMTOP/SPECS/notchly.spec" <<SPEC
+%global debug_package %{nil}
+%global __os_install_post %{nil}
+%global _build_id_links none
+%global __arch_install_post %{nil}
+%define _binary_payload w19.zstdio
+%define source_date_epoch_from_changelog 0
+Name:           notchly
+Version:        $VERSION
+Release:        1
+Summary:        $SUMMARY
+License:        GPL-3.0-only
+URL:            https://github.com/enz0rd/notchly
+BuildArch:      x86_64
+AutoReqProv:    no
+Recommends:     python3-gobject, gtk4, gtk4-layer-shell, pipewire-utils, xorg-x11-server-Xephyr
+
+%description
+$DESCRIPTION
+
+%install
+cp -a "$RPMTOP/tree/." "%{buildroot}/"
+
+%files
+/opt/notchly
+/usr/bin/notchly
+/usr/share/applications/notchly.desktop
+/usr/share/icons/hicolor/scalable/apps/notchly.svg
+SPEC
+        rpmbuild --quiet -bb --define "_topdir $RPMTOP" "$RPMTOP/SPECS/notchly.spec"
+        RPM="$ROOT/dist/notchly-${VERSION}-1.x86_64.rpm"
+        mv -f "$RPMTOP"/RPMS/x86_64/notchly-*.rpm "$RPM"
+        rm -rf "$RPMTOP"
+        DONE+=("$RPM")
+    else
+        echo "==> .rpm pulado: rpmbuild não encontrado"
+    fi
+fi
+
+echo
+for file in "${DONE[@]}"; do du -h "$file"; done
+echo "Pronto (versão $VERSION)."

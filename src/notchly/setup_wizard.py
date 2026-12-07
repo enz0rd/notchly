@@ -95,6 +95,7 @@ UI = {
         "computer": "Dar à IA uma área de trabalho própria (janela separada, com mouse e teclado só dela)",
         "notch": "Mostrar o notch animado no topo da tela",
         "notch_missing": "O notch precisa de gtk4-layer-shell no sistema e de um ambiente KDE, Hyprland, Sway ou similar.",
+        "auto_update": "Buscar e instalar atualizações automaticamente",
         "old_jarvis": "Desativar o Jarvis antigo que inicia com o sistema ({file})",
         "location": "A AppImage será copiada para {path}",
         "summary_h": "Pronto para instalar",
@@ -108,6 +109,7 @@ UI = {
         "step_ollama": "Baixando o modelo de IA", "step_files": "Criando atalhos e configuração",
         "error": "Erro: {error}",
         "ollama_needed": "Instale ou inicie o Ollama antes de continuar.",
+        "configure": "Configurar",
     },
     "en": {
         "title": "Notchly setup",
@@ -156,6 +158,7 @@ UI = {
         "computer": "Give the AI its own desktop (a separate window with its own mouse and keyboard)",
         "notch": "Show the animated notch at the top of the screen",
         "notch_missing": "The notch needs gtk4-layer-shell and a KDE, Hyprland, Sway or similar desktop.",
+        "auto_update": "Check for and install updates automatically",
         "old_jarvis": "Disable the old Jarvis that starts with the system ({file})",
         "location": "The AppImage will be copied to {path}",
         "summary_h": "Ready to install",
@@ -169,11 +172,278 @@ UI = {
         "step_ollama": "Downloading the AI model", "step_files": "Creating shortcuts and settings",
         "error": "Error: {error}",
         "ollama_needed": "Install or start Ollama before continuing.",
+        "configure": "Configure",
+    },
+    "es": {
+        "title": "Notchly — configuración",
+        "quick_title": "Notchly — nombre e idioma",
+        "back": "Atrás", "next": "Siguiente", "install": "Instalar", "close": "Cerrar", "apply": "Aplicar",
+        "start_now": "Iniciar ahora",
+        "welcome_h": "Tu asistente de voz, funcionando en tu PC",
+        "welcome_p": ("Se activa cuando lo llamas, escucha hasta que terminas de hablar y responde en voz alta "
+                      "usando una IA local (Ollama). También abre aplicaciones, busca en internet y hace tareas "
+                      "en el ordenador.\n\nEn las siguientes pantallas eliges el nombre, el idioma, la voz y el "
+                      "modelo de IA. Los modelos se descargan al final."),
+        "name_h": "Nombre e idioma",
+        "language": "Idioma de las respuestas",
+        "name": "¿Cómo quieres llamar a la IA?",
+        "phrase": "Frase de activación",
+        "phrase_hint_dedicated": "✓ Esta frase tiene un detector dedicado (más preciso).",
+        "phrase_hint_vosk": "Esta frase usa reconocimiento genérico. Al continuar compruebo que las palabras sean conocidas.",
+        "phrase_checking": "Descargando el modelo de reconocimiento del idioma ({size} MB) y comprobando las palabras…",
+        "phrase_missing": ("Estas palabras no están en el vocabulario del idioma: {words}.\n"
+                           "Prueba a escribirlas como se pronuncian, o elige otro nombre."),
+        "phrase_short": "Usa al menos dos palabras o un nombre de 3+ letras (evita activaciones por error).",
+        "voice_h": "Voz y micrófono",
+        "voice": "Voz",
+        "preview": "Escuchar",
+        "preview_text": "¡Hola! Soy {name}. Di {phrase} cuando me necesites.",
+        "preview_dl": "Descargando la voz…",
+        "mic": "Micrófono",
+        "mic_default": "Predeterminado del sistema",
+        "mic_hint": "Di algo: la barra debería moverse.",
+        "ai_h": "Inteligencia artificial",
+        "ollama_ok": "✓ Ollama encontrado ({version}).",
+        "ollama_missing": "✗ Ollama no encontrado en {url}.",
+        "ollama_install": "Instalar Ollama",
+        "ollama_retry": "Comprobar de nuevo",
+        "ollama_installing": "Instalando Ollama (pedirá tu contraseña)…",
+        "model": "Modelo de IA (Ollama)",
+        "model_hint": "Los modelos ya descargados aparecen primero. Los más grandes responden mejor, pero son más lentos.",
+        "whisper": "Precisión del reconocimiento de voz",
+        "whisper_base": "Rápido (148 MB)",
+        "whisper_small": "Equilibrado (488 MB)",
+        "whisper_turbo": "Preciso (574 MB)",
+        "options_h": "Opciones",
+        "autostart": "Iniciar con el sistema",
+        "menu": "Añadir al menú de aplicaciones",
+        "commands": "Permitir comandos en la terminal (siempre con confirmación por voz)",
+        "computer": "Dar a la IA su propio escritorio (ventana aparte, con ratón y teclado solo suyos)",
+        "notch": "Mostrar el notch animado en la parte superior de la pantalla",
+        "notch_missing": "El notch necesita gtk4-layer-shell y un escritorio KDE, Hyprland, Sway o similar.",
+        "auto_update": "Buscar e instalar actualizaciones automáticamente",
+        "old_jarvis": "Desactivar el Jarvis antiguo que se inicia con el sistema ({file})",
+        "location": "La AppImage se copiará a {path}",
+        "summary_h": "Listo para instalar",
+        "summary": ("Nombre: {name}\nActivación: “{phrase}”\nIdioma: {language}\nVoz: {voice}\n"
+                    "Modelo de IA: {model}\nReconocimiento: {whisper}\n\nDescargas necesarias: ~{mb} MB"),
+        "installing_h": "Instalando…",
+        "done_h": "¡Todo listo!",
+        "done_p": "Di “{phrase}” y empieza a hablar. El notch aparece arriba mientras {name} escucha.",
+        "step_copy": "Copiando la AppImage", "step_whisper": "Descargando el reconocimiento de voz",
+        "step_voice": "Descargando la voz", "step_vosk": "Descargando el detector de la frase",
+        "step_ollama": "Descargando el modelo de IA", "step_files": "Creando accesos directos y configuración",
+        "error": "Error: {error}",
+        "ollama_needed": "Instala o inicia Ollama antes de continuar.",
+        "configure": "Configurar",
+    },
+    "fr": {
+        "title": "Notchly — configuration",
+        "quick_title": "Notchly — nom et langue",
+        "back": "Retour", "next": "Suivant", "install": "Installer", "close": "Fermer", "apply": "Appliquer",
+        "start_now": "Démarrer maintenant",
+        "welcome_h": "Votre assistant vocal, sur votre PC",
+        "welcome_p": ("Il se réveille quand vous l'appelez, écoute jusqu'à ce que vous ayez fini de parler et "
+                      "répond à voix haute grâce à une IA locale (Ollama). Il ouvre aussi des applications, "
+                      "cherche sur internet et effectue des tâches sur l'ordinateur.\n\nDans les écrans suivants, "
+                      "vous choisissez le nom, la langue, la voix et le modèle d'IA. Les modèles sont "
+                      "téléchargés à la fin."),
+        "name_h": "Nom et langue",
+        "language": "Langue des réponses",
+        "name": "Comment voulez-vous appeler l'IA ?",
+        "phrase": "Phrase d'activation",
+        "phrase_hint_dedicated": "✓ Cette phrase a un détecteur dédié (plus précis).",
+        "phrase_hint_vosk": "Cette phrase utilise une reconnaissance générique. En continuant, je vérifie que les mots sont connus.",
+        "phrase_checking": "Téléchargement du modèle de reconnaissance de la langue ({size} Mo) et vérification des mots…",
+        "phrase_missing": ("Ces mots ne sont pas dans le vocabulaire de la langue : {words}.\n"
+                           "Essayez de les écrire comme ils se prononcent, ou choisissez un autre nom."),
+        "phrase_short": "Utilisez au moins deux mots ou un nom de 3+ lettres (évite les activations par erreur).",
+        "voice_h": "Voix et microphone",
+        "voice": "Voix",
+        "preview": "Écouter",
+        "preview_text": "Bonjour ! Je suis {name}. Dites {phrase} quand vous avez besoin de moi.",
+        "preview_dl": "Téléchargement de la voix…",
+        "mic": "Microphone",
+        "mic_default": "Par défaut du système",
+        "mic_hint": "Dites quelque chose : la barre doit bouger.",
+        "ai_h": "Intelligence artificielle",
+        "ollama_ok": "✓ Ollama trouvé ({version}).",
+        "ollama_missing": "✗ Ollama introuvable à {url}.",
+        "ollama_install": "Installer Ollama",
+        "ollama_retry": "Vérifier à nouveau",
+        "ollama_installing": "Installation d'Ollama (votre mot de passe sera demandé)…",
+        "model": "Modèle d'IA (Ollama)",
+        "model_hint": "Les modèles déjà téléchargés apparaissent en premier. Les plus grands répondent mieux mais sont plus lents.",
+        "whisper": "Précision de la reconnaissance vocale",
+        "whisper_base": "Rapide (148 Mo)",
+        "whisper_small": "Équilibré (488 Mo)",
+        "whisper_turbo": "Précis (574 Mo)",
+        "options_h": "Options",
+        "autostart": "Démarrer avec le système",
+        "menu": "Ajouter au menu des applications",
+        "commands": "Autoriser les commandes du terminal (toujours confirmées à la voix)",
+        "computer": "Donner à l'IA son propre bureau (fenêtre séparée, avec sa propre souris et son propre clavier)",
+        "notch": "Afficher le notch animé en haut de l'écran",
+        "notch_missing": "Le notch nécessite gtk4-layer-shell et un bureau KDE, Hyprland, Sway ou similaire.",
+        "auto_update": "Rechercher et installer les mises à jour automatiquement",
+        "old_jarvis": "Désactiver l'ancien Jarvis qui démarre avec le système ({file})",
+        "location": "L'AppImage sera copiée dans {path}",
+        "summary_h": "Prêt à installer",
+        "summary": ("Nom : {name}\nActivation : « {phrase} »\nLangue : {language}\nVoix : {voice}\n"
+                    "Modèle d'IA : {model}\nReconnaissance : {whisper}\n\nTéléchargements nécessaires : ~{mb} Mo"),
+        "installing_h": "Installation…",
+        "done_h": "Tout est prêt !",
+        "done_p": "Dites « {phrase} » et commencez à parler. Le notch apparaît en haut de l'écran pendant que {name} écoute.",
+        "step_copy": "Copie de l'AppImage", "step_whisper": "Téléchargement de la reconnaissance vocale",
+        "step_voice": "Téléchargement de la voix", "step_vosk": "Téléchargement du détecteur de la phrase",
+        "step_ollama": "Téléchargement du modèle d'IA", "step_files": "Création des raccourcis et de la configuration",
+        "error": "Erreur : {error}",
+        "ollama_needed": "Installez ou démarrez Ollama avant de continuer.",
+        "configure": "Configurer",
+    },
+    "de": {
+        "title": "Notchly — Einrichtung",
+        "quick_title": "Notchly — Name und Sprache",
+        "back": "Zurück", "next": "Weiter", "install": "Installieren", "close": "Schließen", "apply": "Übernehmen",
+        "start_now": "Jetzt starten",
+        "welcome_h": "Dein Sprachassistent, direkt auf deinem PC",
+        "welcome_p": ("Er wacht auf, wenn du ihn rufst, hört zu, bis du fertig gesprochen hast, und antwortet "
+                      "laut mit einer lokalen KI (Ollama). Er öffnet auch Programme, sucht im Internet und "
+                      "erledigt Aufgaben am Computer.\n\nIn den nächsten Schritten wählst du Name, Sprache, "
+                      "Stimme und KI-Modell. Die Modelle werden am Ende heruntergeladen."),
+        "name_h": "Name und Sprache",
+        "language": "Sprache der Antworten",
+        "name": "Wie soll die KI heißen?",
+        "phrase": "Aktivierungsphrase",
+        "phrase_hint_dedicated": "✓ Für diese Phrase gibt es einen eigenen Detektor (genauer).",
+        "phrase_hint_vosk": "Diese Phrase nutzt allgemeine Erkennung. Beim Weiter prüfe ich, ob die Wörter bekannt sind.",
+        "phrase_checking": "Lade das Erkennungsmodell der Sprache ({size} MB) und prüfe die Wörter…",
+        "phrase_missing": ("Diese Wörter sind nicht im Wortschatz der Sprache: {words}.\n"
+                           "Schreib sie so, wie man sie ausspricht, oder wähle einen anderen Namen."),
+        "phrase_short": "Nutze mindestens zwei Wörter oder einen Namen mit 3+ Buchstaben (verhindert Fehlaktivierungen).",
+        "voice_h": "Stimme und Mikrofon",
+        "voice": "Stimme",
+        "preview": "Anhören",
+        "preview_text": "Hallo! Ich bin {name}. Sag {phrase}, wenn du mich brauchst.",
+        "preview_dl": "Lade die Stimme herunter…",
+        "mic": "Mikrofon",
+        "mic_default": "Systemstandard",
+        "mic_hint": "Sag etwas: Der Balken sollte sich bewegen.",
+        "ai_h": "Künstliche Intelligenz",
+        "ollama_ok": "✓ Ollama gefunden ({version}).",
+        "ollama_missing": "✗ Ollama nicht gefunden unter {url}.",
+        "ollama_install": "Ollama installieren",
+        "ollama_retry": "Erneut prüfen",
+        "ollama_installing": "Installiere Ollama (fragt nach deinem Passwort)…",
+        "model": "KI-Modell (Ollama)",
+        "model_hint": "Bereits heruntergeladene Modelle stehen oben. Größere Modelle antworten besser, sind aber langsamer.",
+        "whisper": "Genauigkeit der Spracherkennung",
+        "whisper_base": "Schnell (148 MB)",
+        "whisper_small": "Ausgewogen (488 MB)",
+        "whisper_turbo": "Genau (574 MB)",
+        "options_h": "Optionen",
+        "autostart": "Mit dem System starten",
+        "menu": "Zum Anwendungsmenü hinzufügen",
+        "commands": "Terminalbefehle erlauben (immer mit Sprachbestätigung)",
+        "computer": "Der KI einen eigenen Desktop geben (separates Fenster mit eigener Maus und Tastatur)",
+        "notch": "Animierte Notch oben am Bildschirm anzeigen",
+        "notch_missing": "Die Notch braucht gtk4-layer-shell und einen KDE-, Hyprland-, Sway- oder ähnlichen Desktop.",
+        "auto_update": "Updates automatisch suchen und installieren",
+        "old_jarvis": "Den alten Jarvis deaktivieren, der mit dem System startet ({file})",
+        "location": "Die AppImage wird nach {path} kopiert",
+        "summary_h": "Bereit zur Installation",
+        "summary": ("Name: {name}\nAktivierung: „{phrase}“\nSprache: {language}\nStimme: {voice}\n"
+                    "KI-Modell: {model}\nErkennung: {whisper}\n\nBenötigte Downloads: ~{mb} MB"),
+        "installing_h": "Installiere…",
+        "done_h": "Alles bereit!",
+        "done_p": "Sag „{phrase}“ und fang an zu sprechen. Die Notch erscheint oben, während {name} zuhört.",
+        "step_copy": "Kopiere die AppImage", "step_whisper": "Lade die Spracherkennung herunter",
+        "step_voice": "Lade die Stimme herunter", "step_vosk": "Lade den Phrasen-Detektor herunter",
+        "step_ollama": "Lade das KI-Modell herunter", "step_files": "Erstelle Verknüpfungen und Einstellungen",
+        "error": "Fehler: {error}",
+        "ollama_needed": "Installiere oder starte Ollama, bevor du weitermachst.",
+        "configure": "Einrichten",
+    },
+    "it": {
+        "title": "Notchly — configurazione",
+        "quick_title": "Notchly — nome e lingua",
+        "back": "Indietro", "next": "Avanti", "install": "Installa", "close": "Chiudi", "apply": "Applica",
+        "start_now": "Avvia ora",
+        "welcome_h": "Il tuo assistente vocale, sul tuo PC",
+        "welcome_p": ("Si attiva quando lo chiami, ascolta finché non hai finito di parlare e risponde a voce "
+                      "usando un'IA locale (Ollama). Apre anche applicazioni, cerca su internet e svolge "
+                      "attività sul computer.\n\nNelle prossime schermate scegli il nome, la lingua, la voce e "
+                      "il modello di IA. I modelli vengono scaricati alla fine."),
+        "name_h": "Nome e lingua",
+        "language": "Lingua delle risposte",
+        "name": "Come vuoi chiamare l'IA?",
+        "phrase": "Frase di attivazione",
+        "phrase_hint_dedicated": "✓ Questa frase ha un rilevatore dedicato (più preciso).",
+        "phrase_hint_vosk": "Questa frase usa un riconoscimento generico. Proseguendo controllo che le parole siano conosciute.",
+        "phrase_checking": "Scarico il modello di riconoscimento della lingua ({size} MB) e controllo le parole…",
+        "phrase_missing": ("Queste parole non sono nel vocabolario della lingua: {words}.\n"
+                           "Prova a scriverle come si pronunciano, o scegli un altro nome."),
+        "phrase_short": "Usa almeno due parole o un nome di 3+ lettere (evita attivazioni per errore).",
+        "voice_h": "Voce e microfono",
+        "voice": "Voce",
+        "preview": "Ascolta",
+        "preview_text": "Ciao! Sono {name}. Di' {phrase} quando hai bisogno di me.",
+        "preview_dl": "Scarico la voce…",
+        "mic": "Microfono",
+        "mic_default": "Predefinito di sistema",
+        "mic_hint": "Di' qualcosa: la barra dovrebbe muoversi.",
+        "ai_h": "Intelligenza artificiale",
+        "ollama_ok": "✓ Ollama trovato ({version}).",
+        "ollama_missing": "✗ Ollama non trovato su {url}.",
+        "ollama_install": "Installa Ollama",
+        "ollama_retry": "Controlla di nuovo",
+        "ollama_installing": "Installo Ollama (verrà chiesta la password)…",
+        "model": "Modello di IA (Ollama)",
+        "model_hint": "I modelli già scaricati compaiono per primi. Quelli più grandi rispondono meglio ma sono più lenti.",
+        "whisper": "Precisione del riconoscimento vocale",
+        "whisper_base": "Veloce (148 MB)",
+        "whisper_small": "Bilanciato (488 MB)",
+        "whisper_turbo": "Preciso (574 MB)",
+        "options_h": "Opzioni",
+        "autostart": "Avvia con il sistema",
+        "menu": "Aggiungi al menu delle applicazioni",
+        "commands": "Consenti comandi nel terminale (sempre con conferma vocale)",
+        "computer": "Dai all'IA un desktop tutto suo (finestra separata, con mouse e tastiera propri)",
+        "notch": "Mostra il notch animato in cima allo schermo",
+        "notch_missing": "Il notch richiede gtk4-layer-shell e un desktop KDE, Hyprland, Sway o simile.",
+        "auto_update": "Cerca e installa gli aggiornamenti automaticamente",
+        "old_jarvis": "Disattiva il vecchio Jarvis che si avvia con il sistema ({file})",
+        "location": "L'AppImage verrà copiata in {path}",
+        "summary_h": "Pronto per l'installazione",
+        "summary": ("Nome: {name}\nAttivazione: “{phrase}”\nLingua: {language}\nVoce: {voice}\n"
+                    "Modello di IA: {model}\nRiconoscimento: {whisper}\n\nDownload necessari: ~{mb} MB"),
+        "installing_h": "Installazione…",
+        "done_h": "Tutto pronto!",
+        "done_p": "Di' “{phrase}” e inizia a parlare. Il notch appare in alto mentre {name} ascolta.",
+        "step_copy": "Copio l'AppImage", "step_whisper": "Scarico il riconoscimento vocale",
+        "step_voice": "Scarico la voce", "step_vosk": "Scarico il rilevatore della frase",
+        "step_ollama": "Scarico il modello di IA", "step_files": "Creo collegamenti e impostazioni",
+        "error": "Errore: {error}",
+        "ollama_needed": "Installa o avvia Ollama prima di continuare.",
+        "configure": "Configura",
     },
 }
 
-_lang = (locale.getlocale()[0] or os.environ.get("LANG", "en")).lower()
-T = UI["pt"] if _lang.startswith("pt") else UI["en"]
+
+def ui_for(language):
+    """Textos do instalador no idioma escolhido (pt-BR -> pt; desconhecido -> en)."""
+    return UI.get((language or "en").split("-")[0].split("_")[0].lower(), UI["en"])
+
+
+def system_language():
+    """Idioma do sistema entre os suportados pela IA (para a primeira configuração)."""
+    code = (locale.getlocale()[0] or os.environ.get("LANG", "en")).split(".")[0].replace("_", "-")
+    prefix = code.split("-")[0].lower()
+    return next((c for c in LANGUAGES if c.lower() == code.lower()), None) or \
+        next((c for c in LANGUAGES if c.split("-")[0] == prefix), None)
+
+
+T = ui_for(system_language())
 
 
 CSS = """
@@ -362,13 +632,22 @@ class MicMeter:
 class Wizard(Gtk.ApplicationWindow):
 
     def __init__(self, app, quick=False):
+        global T
         # quick: só nome, frase, idioma e voz (aberto pela bandeja com o Notchly rodando)
         self.quick = quick and config.is_configured()
+        self.cfg = config.load()
+        if not config.is_configured():
+            # Primeira vez: começa no idioma do sistema, se a IA o suporta
+            language = system_language()
+            if language:
+                self.cfg["language"] = language
+                self.cfg["wake_phrase"] = auto_phrase(language, self.cfg["name"])
+        # A interface acompanha o idioma escolhido para a IA
+        T = ui_for(self.cfg["language"])
         super().__init__(application=app, title=T["quick_title"] if self.quick else T["title"])
         self.add_css_class("wizard")
         self.set_default_size(640, 560)
 
-        self.cfg = config.load()
         # A frase acompanha o nome enquanto for a frase padrão
         self.phrase_edited = self.cfg["wake_phrase"] != auto_phrase(self.cfg["language"], self.cfg["name"])
         self.ollama_ok = False
@@ -376,6 +655,13 @@ class Wizard(Gtk.ApplicationWindow):
         self.mics = []
         self.meter = MicMeter(self.on_mic_level)
 
+        # Depuração: NOTCHLY_WIZARD_PAGE=n abre direto numa página
+        self.index = int(os.environ.get("NOTCHLY_WIZARD_PAGE", 0))
+        self.build()
+        self.connect("close-request", self.on_close)
+
+    def build(self):
+        """Monta a janela com os textos de T (de novo quando o idioma muda)."""
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.set_child(root)
 
@@ -418,10 +704,29 @@ class Wizard(Gtk.ApplicationWindow):
             self.check_ollama()          # preenche os modelos instalados
         for name, widget in self.pages:
             self.stack.add_named(widget, name)
-        # Depuração: NOTCHLY_WIZARD_PAGE=n abre direto numa página
-        self.index = int(os.environ.get("NOTCHLY_WIZARD_PAGE", 0))
         self.show_page()
-        self.connect("close-request", self.on_close)
+
+    def switch_ui_language(self):
+        """Refaz a janela no idioma escolhido, mantendo tudo o que já foi preenchido."""
+        global T
+        if not hasattr(self, "options_ready"):
+            return GLib.SOURCE_REMOVE
+        kept = {"autostart": self.autostart_cb.get_active(), "menu": self.menu_cb.get_active(),
+                "old": self.old_cb.get_active() if self.old_cb else None}
+        self.cfg = self.collect()
+        T = ui_for(self.cfg["language"])
+        self.set_title(T["quick_title"] if self.quick else T["title"])
+        self.meter.stop()
+        self.mics = []          # "Padrão do sistema" também muda de idioma
+        self.build()
+        self.autostart_cb.set_active(kept["autostart"])
+        self.menu_cb.set_active(kept["menu"])
+        if self.old_cb is not None and kept["old"] is not None:
+            self.old_cb.set_active(kept["old"])
+        if getattr(self, "installed_models", None):
+            for name in self.installed_models:
+                self.model_entry.append_text(name)
+        return GLib.SOURCE_REMOVE
 
     # ---------- páginas ----------
 
@@ -528,7 +833,9 @@ class Wizard(Gtk.ApplicationWindow):
         has_layer = layer_shell_available()
         self.notch_cb = Gtk.CheckButton(label=T["notch"], active=self.cfg["notch"] and has_layer,
                                         sensitive=has_layer)
-        for widget in (self.autostart_cb, self.menu_cb, self.commands_cb, self.computer_cb, self.notch_cb):
+        self.update_cb = Gtk.CheckButton(label=T["auto_update"], active=self.cfg.get("auto_update", True))
+        for widget in (self.autostart_cb, self.menu_cb, self.commands_cb, self.computer_cb, self.notch_cb,
+                       self.update_cb):
             box.append(widget)
         if not has_layer:
             box.append(label(T["notch_missing"], "hint"))
@@ -543,6 +850,7 @@ class Wizard(Gtk.ApplicationWindow):
 
         if RUNNING_FROM_APPIMAGE:
             box.append(label(T["location"].format(path=self.install_path()), "hint"))
+        self.options_ready = True
         return box
 
     def page_summary(self):
@@ -643,6 +951,9 @@ class Wizard(Gtk.ApplicationWindow):
             self.set_phrase(auto_phrase(self.language(), self.name_entry.get_text().strip()))
         self.fill_voices()
         self.update_phrase_hint()
+        if ui_for(self.language()) is not T:
+            # Fora do sinal: a janela é refeita e este seletor é substituído
+            GLib.idle_add(self.switch_ui_language)
 
     def on_name_changed(self, *_):
         if not self.phrase_edited:
@@ -878,6 +1189,7 @@ class Wizard(Gtk.ApplicationWindow):
             "allow_commands": self.commands_cb.get_active(),
             "computer_control": self.computer_cb.get_active(),
             "notch": self.notch_cb.get_active(),
+            "auto_update": self.update_cb.get_active(),
         })
         return cfg
 
@@ -1022,8 +1334,11 @@ class Wizard(Gtk.ApplicationWindow):
             shutil.copy2(ICON, icon_dir / f"{APP_ID}.svg")
 
         quoted = '"' + launcher.replace('"', '\\"') + '"'
+        if launcher.endswith(".AppImage"):
+            # Sem isso o AppImageLauncher oferece "integrar" e cria cópias em ~/Applications
+            quoted = "env APPIMAGELAUNCHER_DISABLE=1 " + quoted
         name = cfg["name"]
-        configure = "Configurar" if T is UI["pt"] else "Configure"
+        configure = T["configure"]
 
         menu_file = data_home / "applications" / f"{APP_ID}.desktop"
         if menu:

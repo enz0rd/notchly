@@ -17,7 +17,11 @@ name, multilingual, runs on your own machine with Ollama, Whisper and Supertonic
 - **Interrompe a resposta por voz**: chame a frase de ativação novamente para fazer outro pedido.
 - **Notch animado** estilo iPhone, com waveform da sua voz e da resposta.
 - **Ícone na bandeja**: pausar a escuta, trocar nome e idioma a qualquer momento, sair.
-- **Seis idiomas**: português, inglês, espanhol, francês, alemão e italiano.
+- **Seis idiomas, misturados à vontade**: português, inglês, espanhol, francês, alemão e italiano.
+  Você pode falar com a IA em qualquer um deles (o Whisper reconhece o idioma) e pedir "fala em
+  alemão" ou "volta pro português": ela continua no idioma pedido, e a voz Supertonic troca de
+  sotaque frase a frase, lendo números e datas no idioma certo. Reconhecer o idioma custa cerca de
+  1 s a mais por pedido na CPU; para desligar, use `"listen_any_language": false` no `config.json`.
 - **Ações por voz**: abrir/fechar apps, pesquisar na web, abrir sites e pastas, volume,
   controle de mídia, captura de tela, bloquear a tela e comandos no terminal
   (sempre com confirmação por voz).
@@ -36,6 +40,14 @@ name, multilingual, runs on your own machine with Ollama, Whisper and Supertonic
   janela em outro monitor). Ela vê a tela por capturas e aponta com o modelo de visão do Ollama; o
   navegador de lá usa um perfil separado, sem as suas contas. Teclas como Alt+F4 e Ctrl+Q pedem
   confirmação por voz, e chamar a frase de ativação cancela a tarefa.
+- **Trabalha até terminar**: lê e grava arquivos de texto e planilhas CSV (gravar pede confirmação),
+  segue com as ações até concluir o pedido e, se parar no limite de passos, diz o que falta
+  ("continua" retoma de onde parou). O comando em execução aparece embaixo do notch.
+- **Atualização automática**: verifica as releases do GitHub a cada 6 horas. A AppImage nova é
+  baixada, conferida pelo SHA-256 publicado na release e trocada; o assistente reinicia sozinho
+  quando estiver livre. Nos pacotes .deb/.rpm a instalação pede a senha pelo diálogo do sistema.
+  Pode ser desligada nas opções do instalador.
+- **Instalador no seu idioma**: a interface da configuração muda junto com o idioma escolhido para a IA.
 - **Processamento local**: reconhecimento (whisper.cpp), IA (Ollama) e síntese de voz
   rodam na sua máquina. A pesquisa web e o download inicial dos modelos usam a internet;
   depois de baixados, os modelos de voz funcionam offline.
@@ -55,6 +67,14 @@ copia a AppImage para `~/.local/share/notchly/` e cria o atalho no menu e o iní
 
 > Se você usa o AppImageLauncher, escolha **executar uma vez** em vez de integrar: o
 > instalador já cria o atalho no menu.
+
+Também há pacotes que instalam em `/opt/notchly`, com o comando `notchly` e o atalho no menu
+(depois, abra o Notchly pelo menu para fazer a configuração):
+
+```bash
+sudo dnf install ./notchly-*.x86_64.rpm        # Fedora, openSUSE
+sudo apt install ./notchly_*_amd64.deb         # Ubuntu, Debian
+```
 
 Opções de linha de comando: `--setup` (todas as configurações), `--quick` (nome e
 idioma), `--demo` (notch sem microfone), `--run` (segundo plano),
@@ -112,6 +132,11 @@ o runtime do AppImage, o whisper.cpp (commit fixo) e os modelos do openWakeWord,
 conferindo os checksums. O whisper.cpp é compilado com todas as variantes de CPU
 (escolhidas em tempo de execução) e com `src/build-support/glibc-compat.h` para não
 exigir uma glibc nova.
+
+Gera em `dist/` a AppImage e, com as mesmas peças, `notchly_<versão>_amd64.deb` (precisa
+de `dpkg-deb`) e `notchly-<versão>-1.x86_64.rpm` (precisa de `rpmbuild`); sem a ferramenta,
+o pacote é pulado. A versão vem da última tag do git (`VERSION=1.2.3` para outra) e
+`FORMATS="appimage deb"` escolhe só alguns formatos.
 
 Para usar cópias locais: `WHISPER_SRC=/caminho/whisper.cpp OWW_MODELS=/pasta ./build.sh`.
 

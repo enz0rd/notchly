@@ -41,6 +41,7 @@ VAD_CHUNK = 480
 PRE_ROLL_SECONDS = 0.3
 MAX_RECORD_SECONDS = 30
 START_TIMEOUT = 8
+UPDATE_EXIT = 75             # código de saída: reiniciar na versão nova
 MAX_TOOL_ROUNDS = 8
 COMPUTER_TOOL_ROUNDS = 25   # tarefas na tela precisam de vários passos (ver, clicar, conferir)
 MAX_NUDGES = 2              # vezes que o modelo é lembrado de agir em vez de só anunciar
@@ -69,6 +70,22 @@ def announces_without_acting(text):
     sentences = [x for x in re.split(r"(?<=[.!?…])\s+", text) if x.strip()]
     return bool(sentences) and bool(ANNOUNCE.match(sentences[-1].strip()))
 WAKE_COOLDOWN = 2.0
+
+
+LANGUAGE_CERTAINTY = 0.7    # abaixo disso, a fala é transcrita no idioma configurado
+SPOKEN = {lang["whisper"]: code for code, lang in LANGUAGES.items()}   # "de" -> "de-DE"
+
+
+def detected_language(whisper_stderr):
+    """("de", 0.98) a partir da linha "auto-detected language: de (p = 0.98)" do whisper-cli."""
+    match = re.search(r"auto-detected language: (\w+) \(p = ([\d.]+)\)", whisper_stderr or "")
+    return (match.group(1), float(match.group(2))) if match else (None, 0.0)
+
+
+def notify(title, body):
+    if shutil.which("notify-send"):
+        subprocess.Popen(["notify-send", "--app-name=Notchly", "--icon=notchly", title, body],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=config.clean_env())
 
 
 def log(*parts):
@@ -425,13 +442,18 @@ class Assistant:
             w.setframerate(audio.RATE)
             w.writeframes(samples.astype(np.int16).tobytes())
         out_base = self.tmp / "fala"
-        result = subprocess.run(
-            [str(WHISPER_BIN), "-m", str(self.whisper_model), "-f", str(wav_path),
-             "-l", self.lang["whisper"], "-t", str(max(2, (os.cpu_count() or 4) // 2)),
-             "-nt", "-np", "-otxt", "-of", str(out_base)],
-            capture_output=True, text=True, env=self.whisper_env)
         txt = out_base.with_suffix(".txt")
+        base = self.lang["whisper"]
         try:
+            # Primeiro deixa o Whisper reconhecer o idioma: dá para falar com a IA em
+            # qualquer um dos seis. Palavras curtas ("sim") às vezes viram outro idioma
+            # com pouca certeza; aí transcreve de novo no idioma configurado.
+            any_language = getattr(self, "cfg", {}).get("listen_any_language", True)
+            result = self.run_whisper(wav_path, out_base, "auto" if any_language else base)
+            heard, certainty = detected_language(result.stderr) if any_language else (base, 1.0)
+            if heard != base and (heard not in SPOKEN or certainty < LANGUAGE_CERTAINTY):
+                result = self.run_whisper(wav_path, out_base, base)
+                heard = base
             if result.returncode != 0:
                 log("Erro no Whisper:", result.stderr[-1500:])
                 return ""
@@ -439,11 +461,21 @@ class Assistant:
         finally:
             wav_path.unlink(missing_ok=True)
             txt.unlink(missing_ok=True)
+        self.heard_language = heard
+        if heard != base:
+            log(f"Idioma da fala: {heard}")
         # Whisper às vezes devolve só marcações como "[Música]" para ruído
         if re.fullmatch(r"[\[\(].*[\]\)]", text or ""):
             return ""
         log("Entendi:", text or "[nada]")
         return text
+
+    def run_whisper(self, wav_path, out_base, language):
+        return subprocess.run(
+            [str(WHISPER_BIN), "-m", str(self.whisper_model), "-f", str(wav_path),
+             "-l", language, "-t", str(max(2, (os.cpu_count() or 4) // 2)),
+             "-nt", "-otxt", "-of", str(out_base)],
+            capture_output=True, text=True, env=self.whisper_env)
 
     # ---------- voz ----------
 
@@ -484,7 +516,8 @@ class Assistant:
             if isinstance(source, tts.SentenceFeed):
                 source = source.sentences(stop)
             chunks = tts.stream(self.voice, source, stop,
-                                on_error=lambda error: log(f"Erro na síntese de voz: {error}"))
+                                on_error=lambda error: log(f"Erro na síntese de voz: {error}"),
+                                language=getattr(self, "expected_language", None))
             audio.play_stream(chunks, self.voice.sample_rate, stop_event=stop,
                               on_chunk=self.notch.level)
         except Exception as error:
@@ -547,9 +580,14 @@ class Assistant:
         self.notch.state("thinking", self.text["understanding"])
         answer = self.transcribe(samples) if samples is not None else ""
         words = set(re.findall(r"[\w']+", answer.lower()))
-        if words & set(self.text["no"]):
+        yes, no = set(self.text["yes"]), set(self.text["no"])
+        heard = SPOKEN.get(getattr(self, "heard_language", None))
+        if heard and heard != self.language:
+            other = strings_for(heard)
+            yes, no = yes | set(other["yes"]), no | set(other["no"])
+        if words & no:
             return False
-        return bool(words & set(self.text["yes"]))
+        return bool(words & yes)
 
     def _prompt_by_voice(self, question):
         self.speak(question)
@@ -565,7 +603,10 @@ class Assistant:
     def system_prompt(self):
         return (
             f"You are {self.name}, a personal voice assistant running locally on the user's Linux computer.\n"
-            f"Always reply in {self.lang['prompt_name']}, whatever language the tools return.\n"
+            f"Reply in {self.lang['prompt_name']} by default, whatever language the tools return. If the user "
+            "talks to you in another language, or asks you to speak or answer in another language, reply in "
+            f"that language instead ({', '.join(l['prompt_name'] for l in LANGUAGES.values())} are supported) "
+            "and keep using it until they ask otherwise. You speak every one of them fluently.\n"
             "Be natural, helpful and concise: this is a spoken conversation, so keep answers short "
             "and never use markdown, lists or emojis.\n"
             "You have tools to open and close applications, search the internet, open websites and folders, "
@@ -683,6 +724,7 @@ class Assistant:
             self._ask(user_text)
         finally:
             self.stop_task_watch()
+            self.expected_language = None
             if self.interrupted and self.task_steps:
                 self.remember(user_text, "(Stopped by the user before finishing.)", self.task_steps)
             self.notch.detail("")
@@ -720,7 +762,31 @@ class Assistant:
     def _ask(self, user_text):
         # Modelos pequenos tendem a responder no idioma da pergunta; o lembrete
         # junto da mensagem mantém o idioma configurado.
-        reminder = f"\n\n(Reply in {self.lang['prompt_name']}.)"
+        from . import textlang
+
+        heard = SPOKEN.get(getattr(self, "heard_language", None))
+        talking = SPOKEN.get(getattr(self, "reply_language", None))
+        asked = SPOKEN.get(textlang.requested_language(user_text))
+        expected = getattr(self, "language", None)
+        if asked:
+            # Pedido explícito ("fala em alemão", "volta pro português") vale mais que tudo
+            expected = asked
+            reminder = (f"\n\n(The user asked you to speak {LANGUAGES[asked]['prompt_name']}: reply in "
+                        f"{LANGUAGES[asked]['prompt_name']} from now on.)")
+        elif heard and heard != self.language:
+            expected = heard
+            reminder = (f"\n\n(The user spoke {LANGUAGES[heard]['prompt_name']}: reply in "
+                        f"{LANGUAGES[heard]['prompt_name']}.)")
+        elif talking and talking != self.language:
+            # A conversa mudou de idioma antes ("fala em alemão"): continua nele
+            expected = talking
+            reminder = (f"\n\n(Keep replying in {LANGUAGES[talking]['prompt_name']} as in your last answer, "
+                        f"unless the user asks for another language now.)")
+        else:
+            reminder = (f"\n\n(Reply in {self.lang['prompt_name']}, unless the user asks for another "
+                        "language.)")
+        # A voz já começa no sotaque esperado; frase a frase ela confere e troca se precisar
+        self.expected_language = LANGUAGES.get(expected, self.lang).get("whisper")
         messages = [{"role": "system", "content": self.system_prompt()}, *self.conversation,
                     {"role": "user", "content": user_text + reminder}]
         self.notch.state("thinking", self.text["thinking"])
@@ -809,6 +875,11 @@ class Assistant:
         if not answer:
             return
         self.remember(user_text, answer, steps)
+        # Idioma em que a conversa está (a próxima resposta continua nele)
+        from . import textlang
+        current = getattr(self, "reply_language", None) or self.lang.get("whisper")
+        if current:
+            self.reply_language = textlang.detect(answer, current)
         self.task_steps = []   # já guardado; não repetir se a fala final for interrompida
         log(f"{self.name}: {answer}")
 
@@ -871,7 +942,30 @@ class Assistant:
 
     # ---------- laço principal ----------
 
+    def start_updater(self):
+        from . import updater
+
+        self.update_ready = None
+        self.updater = None
+        new = updater.just_updated()
+        if new:
+            log(f"Atualizado para a versão {new}.")
+            notify("Notchly", self.text.get("updated", "Updated to {version}.").format(version=new))
+        if not self.cfg.get("auto_update", True):
+            return
+        version = updater.current_version()
+        if version is None:
+            return   # rodando do código-fonte
+        log(f"Versão {version}; atualizações automáticas ligadas.")
+        self.updater = updater.Updater(self.on_update_ready, log)
+        self.updater.start()
+
+    def on_update_ready(self, version):
+        self.update_ready = version
+
     def run(self):
+        self.update_ready = None
+        self.updater = None
         self.load()
         self.paused = False
         self.quit_requested = False
@@ -883,9 +977,14 @@ class Assistant:
         self.tray_state()
         self.mic.start()
         log(f"{self.name} pronto. Diga: \"{self.cfg['wake_phrase']}\"")
+        self.start_updater()
         last = 0.0
         try:
             while not self.quit_requested:
+                if self.update_ready:
+                    # Só reinicia entre pedidos, nunca no meio de uma resposta ou tarefa
+                    log(f"Reiniciando para usar a versão {self.update_ready}.")
+                    break
                 if self.interrupted:
                     self.resume_after_interruption()
                     last = time.monotonic()
@@ -906,6 +1005,8 @@ class Assistant:
                 self.detector.reset()
                 last = time.monotonic()
         finally:
+            if self.updater is not None:
+                self.updater.stop()
             self.mic.stop()
             self.notch.stop()
             self.tray.stop()
@@ -929,13 +1030,15 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     pid_file = config.STATE_DIR / "engine.pid"
     pid_file.write_text(str(os.getpid()))
+    assistant = Assistant(config.load())
     try:
-        Assistant(config.load()).run()
+        assistant.run()
     except KeyboardInterrupt:
         return 130
     finally:
         pid_file.unlink(missing_ok=True)
-    return 0
+    # 75: versão nova instalada; o AppRun abre a versão nova
+    return UPDATE_EXIT if getattr(assistant, "update_ready", None) else 0
 
 
 if __name__ == "__main__":

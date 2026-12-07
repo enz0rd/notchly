@@ -15,7 +15,7 @@ import wave
 
 import numpy as np
 
-from . import config, textnorm
+from . import config, textlang, textnorm
 from .catalog import LANGUAGES, find_voice
 
 SENTENCE_GAP = 0.12        # pausa entre frases (s)
@@ -23,6 +23,16 @@ MIN_SENTENCE_CHARS = 28    # frases muito curtas são juntadas à seguinte
 MAX_SENTENCE_CHARS = 260
 FIRST_PIECE_CHARS = 30    # primeiro trecho pode terminar numa vírgula depois disso
 REPEAT_SIMILARITY = 0.8   # frases parecidas assim com uma já dita não são repetidas
+
+
+MONTHS = ("jan feb fév fev mär mar apr avr abr mai may mag maj jun jui giu jul lug aug ago aoû sep set okt oct "
+          "ott out nov dez dec déc dic").split()
+ORDINAL_END = re.compile(r"\b\d{1,2}\.\s+$")
+
+
+def _date_dot(before, after):
+    """'am 7.' + 'Dezember' não é fim de frase (datas em alemão)."""
+    return bool(ORDINAL_END.search(before)) and after[:3].lower() in MONTHS
 
 
 def _key(sentence):
@@ -35,6 +45,8 @@ def is_repeat(sentence, said):
 
 
 class SupertonicVoice:
+    multilingual = True   # o mesmo modelo fala os seis idiomas: só muda o sotaque
+
     def __init__(self, voice, lang):
         from supertonic import TTS
 
@@ -45,9 +57,10 @@ class SupertonicVoice:
         self.sample_rate = self.tts.sample_rate
         self.processor = self.tts.model.text_processor
 
-    def synthesize(self, text):
+    def synthesize(self, text, lang=None):
+        lang = lang or self.lang
         # O Supertonic não expande números e símbolos sozinho (a Piper usava o espeak)
-        text = textnorm.normalize(text, self.lang)
+        text = textnorm.normalize(text, lang)
         # Caracteres fora do vocabulário do modelo (emojis etc.) fariam a síntese falhar
         ok, unsupported = self.processor.validate_text(text)
         if not ok:
@@ -55,11 +68,13 @@ class SupertonicVoice:
             text = "".join(ch for ch in text if ch not in set(unsupported)).strip()
             if not text:
                 return np.zeros(0, dtype=np.float32)
-        wav, _ = self.tts.synthesize(text, voice_style=self.style, lang=self.lang)
+        wav, _ = self.tts.synthesize(text, voice_style=self.style, lang=lang)
         return np.asarray(wav, dtype=np.float32).reshape(-1)
 
 
 class PiperVoice:
+    multilingual = False  # cada voz Piper fala um idioma só
+
     def __init__(self, voice):
         from piper_tts import PiperVoice as Piper
 
@@ -67,7 +82,7 @@ class PiperVoice:
         self.voice = Piper.load(str(onnx), config_path=str(onnx_json), use_cuda=False)
         self.sample_rate = self.voice.config.sample_rate
 
-    def synthesize(self, text):
+    def synthesize(self, text, lang=None):
         buffer = io.BytesIO()
         with wave.open(buffer, "wb") as w:
             self.voice.synthesize_wav(text, w)
@@ -99,7 +114,12 @@ def load(voice_id, language):
 
 def split_sentences(text):
     """Quebra o texto em frases de tamanho bom para falar em sequência."""
-    parts = [p.strip() for p in re.split(r"(?<=[.!?…;])\s+", text) if p.strip()]
+    parts = []
+    for part in re.split(r"(?<=[.!?…;])\s+", text):
+        if part.strip() and parts and _date_dot(parts[-1] + " ", part):
+            parts[-1] = f"{parts[-1]} {part.strip()}"
+        elif part.strip():
+            parts.append(part.strip())
     pieces = []
     for part in parts:
         while len(part) > MAX_SENTENCE_CHARS:
@@ -154,7 +174,10 @@ class SentenceFeed:
         while True:
             # Só corta depois de algumas palavras, para a primeira frase não ficar curta demais
             match = next((m for m in self.BOUNDARY.finditer(self.buffer)
-                          if m.end() >= MIN_SENTENCE_CHARS), None)
+                          if m.end() >= MIN_SENTENCE_CHARS
+                          and not _date_dot(self.buffer[:m.end()], self.buffer[m.end():])), None)
+            if match is not None and match.end() == len(self.buffer) and ORDINAL_END.search(self.buffer):
+                return   # "am 7. " no fim do que chegou: espera a próxima palavra
             if match is None and not self.ready:
                 # Primeiro trecho: corta também na vírgula para a voz começar mais cedo
                 match = next((m for m in self.FIRST_BOUNDARY.finditer(self.buffer)
@@ -212,7 +235,7 @@ class SentenceFeed:
             yield item
 
 
-def stream(voice, source, stop, on_error=None):
+def stream(voice, source, stop, on_error=None, language=None):
     """Gera o áudio frase a frase. A próxima frase é sintetizada enquanto a atual toca.
 
     source é um texto pronto ou um iterável de frases que ainda estão chegando.
@@ -231,12 +254,21 @@ def stream(voice, source, stop, on_error=None):
         return False
 
     def produce():
+        # Cada frase sai no sotaque do idioma em que foi escrita ("fala em alemão")
+        current = language or getattr(voice, "lang", None)
         try:
             for sentence in sentences:
                 if stop.is_set():
                     return
                 try:
-                    samples = voice.synthesize(sentence)
+                    if getattr(voice, "multilingual", False) and current:
+                        detected = textlang.detect(sentence, current)
+                        if detected != current:
+                            print(f"Voz: trocando o sotaque para {detected}", flush=True)
+                        current = detected
+                        samples = voice.synthesize(sentence, current)
+                    else:
+                        samples = voice.synthesize(sentence)
                 except Exception as error:
                     if on_error:
                         on_error(error)
