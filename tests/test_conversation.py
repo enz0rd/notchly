@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from notchly import actions, audio, config, helper, textnorm, tts
 from notchly.catalog import LANGUAGES
-from notchly.engine import Assistant, MAX_TOOL_ROUNDS, NotchClient
+from notchly.engine import Assistant, MAX_TOOL_ROUNDS, NotchClient, announces_without_acting
 
 
 def capture_speech(assistant):
@@ -681,6 +681,158 @@ class TaskBehaviourTests(unittest.TestCase):
                                   "A mais barata custa quatro mil reais."])
 
 
+def bare_assistant():
+    assistant = object.__new__(Assistant)
+    assistant.cfg = {"ollama_model": "test", "ollama_url": "http://localhost"}
+    assistant.lang = {"prompt_name": "Portuguese"}
+    assistant.name = "Test"
+    assistant.conversation = []
+    assistant.text = {"thinking": "thinking", "actions": {}, "llm_error": "error", "tool_limit": "x"}
+    assistant.notch = Mock()
+    assistant.interrupted = False
+    return assistant
+
+
+class KeepWorkingTests(unittest.TestCase):
+    """A IA dizia "Vou abrir o LibreOffice Calc:" e parava no meio da tarefa."""
+
+    def test_detects_announcements_in_several_languages(self):
+        for text in ["Vou abrir o LibreOffice Calc para acessar a planilha:",
+                     "Encontrei os preços. Agora vou salvar a planilha.",
+                     "Let me open the spreadsheet.", "Voy a buscar los precios.", "Je vais ouvrir le fichier."]:
+            self.assertTrue(announces_without_acting(text), text)
+        for text in ["A planilha foi salva em Downloads com dez anúncios.",
+                     "Pronto, adicionei os links. Quer mais alguma coisa?", ""]:
+            self.assertFalse(announces_without_acting(text), text)
+
+    def test_announcing_gets_a_nudge_to_keep_working(self):
+        assistant = bare_assistant()
+        spoken = capture_speech(assistant)
+        call = {"function": {"name": "test_tool", "arguments": {}}}
+        replies = iter([
+            {"content": "Vou abrir a planilha:"},
+            {"content": "", "tool_calls": [call]},
+            {"content": "Pronto, a planilha foi atualizada."}])
+        seen = []
+
+        def chat(messages, enable_tools=True, on_text=None):
+            seen.append(dict(messages[-1]))
+            return next(replies)
+
+        assistant.chat = chat
+        with patch.object(actions, "call", return_value="ok") as tool:
+            assistant.ask("complementa a planilha")
+        tool.assert_called_once()
+        nudge = seen[1]
+        self.assertEqual(nudge["role"], "user")
+        self.assertIn("do it now", nudge["content"])
+        self.assertEqual(spoken[-1], "Pronto, a planilha foi atualizada.")
+
+    def test_nudges_are_limited(self):
+        assistant = bare_assistant()
+        capture_speech(assistant)
+        assistant.chat = Mock(side_effect=[{"content": "Vou abrir a planilha:"}] * 3)
+        assistant.ask("complementa a planilha")
+        self.assertEqual(assistant.chat.call_count, 3)
+
+    def test_step_limit_asks_for_an_honest_summary(self):
+        assistant = bare_assistant()
+        capture_speech(assistant)
+        tool_message = {"tool_calls": [{"function": {"name": "test_tool", "arguments": {}}}]}
+        assistant.chat = Mock(side_effect=[tool_message] * MAX_TOOL_ROUNDS + [{"content": "Fiz metade."}])
+        with patch.object(actions, "call", return_value="ok"):
+            assistant.ask("faz tudo")
+        last = assistant.chat.call_args.args[0][-1]
+        self.assertIn("Step limit reached", last["content"])
+
+    def test_history_keeps_the_steps_for_continue(self):
+        assistant = bare_assistant()
+        capture_speech(assistant)
+        assistant.chat = Mock(side_effect=[
+            {"tool_calls": [{"function": {"name": "web_search", "arguments": {"query": "rx 9070 xt"}}}]},
+            {"content": "Achei os preços."}])
+        with patch.object(actions, "call", return_value="ok"):
+            assistant.ask("pesquisa a 9070")
+        self.assertIn('web_search "rx 9070 xt"', assistant.conversation[-1]["content"])
+
+
+class FileToolTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name).resolve()
+        (self.home / "Downloads").mkdir()
+        (self.home / ".ssh").mkdir()
+        (self.home / ".ssh" / "id_rsa").write_text("SECRET")
+        self.csv = self.home / "Downloads" / "placas.csv"
+        self.csv.write_text("Modelo,Preço\nRTX 4070,4399\n")
+        dirs = {"DOWNLOAD": self.home / "Downloads", "DOCUMENTS": self.home / "Documents",
+                "DESKTOP": self.home / "Desktop"}
+        self.patches = [patch.object(actions, "HOME", self.home),
+                        patch.object(actions, "xdg_user_dir", side_effect=lambda kind: dirs[kind]),
+                        patch.object(actions, "confirm", return_value=True),
+                        patch.object(actions, "strings", {"confirm_edit": "Salvar {files} em {path}?"})]
+        for item in self.patches:
+            item.start()
+        actions.reset_task()
+
+    def tearDown(self):
+        for item in reversed(self.patches):
+            item.stop()
+        self.tmp.cleanup()
+
+    def test_reads_a_spoken_path_or_just_the_name(self):
+        for path in ["downloads/placas.csv", "/downloads/placas.csv", "~/Downloads/placas.csv", "placas.csv"]:
+            self.assertIn("RTX 4070,4399", actions.read_file(path), path)
+
+    def test_refuses_secrets_outside_home_binaries_and_huge_files(self):
+        (self.home / "Downloads" / "atalho.csv").symlink_to(self.home / ".ssh" / "id_rsa")
+        (self.home / "Downloads" / "foto.png").write_bytes(b"\x89PNG\0\0data")
+        (self.home / "Downloads" / "enorme.csv").write_bytes(b"a" * (actions.READ_MAX_BYTES + 1))
+        self.assertIn("hidden", actions.read_file("~/.ssh/id_rsa"))
+        self.assertIn("hidden", actions.read_file("Downloads/atalho.csv"))
+        self.assertIn("outside", actions.read_file("/etc/passwd"))
+        self.assertIn("not a text file", actions.read_file("Downloads/foto.png"))
+        self.assertIn("too large", actions.read_file("Downloads/enorme.csv"))
+        self.assertNotIn("SECRET", actions.read_file("Downloads/atalho.csv"))
+
+    def test_writes_text_files_after_confirmation(self):
+        result = actions.write_file("downloads/placas.csv", "Modelo,Preço,Link\nRTX 4070,4399,https://x\n")
+        self.assertIn("Updated", result)
+        self.assertIn("Link", self.csv.read_text())
+        actions.confirm.assert_called_once()
+        self.assertIn("Only text files", actions.write_file("Downloads/x.sh", "rm -rf ~"))
+        self.assertIn("hidden", actions.write_file("~/.bashrc.txt/../.bashrc", "x"))
+
+    def test_spreadsheet_with_unquoted_commas_gets_a_warning(self):
+        bad = actions.write_file("Downloads/placas.csv", "Modelo,Preço\nRTX 4070,R$ 4.399,90\n")
+        good = actions.write_file("Downloads/placas.csv", 'Modelo,Preço\nRTX 4070,"R$ 4.399,90"\n')
+        self.assertIn("double quotes", bad)
+        self.assertNotIn("Warning", good)
+
+    def test_declined_write_changes_nothing(self):
+        actions.confirm.return_value = False
+        self.assertIn("did not confirm", actions.write_file("Downloads/placas.csv", "nada"))
+        self.assertIn("RTX 4070", self.csv.read_text())
+
+    def test_repeated_calls_are_not_redone_but_writes_refresh_reads(self):
+        first = actions.call("read_file", {"path": "Downloads/placas.csv"})
+        self.assertIn("already made this exact call", actions.call("read_file", {"path": "Downloads/placas.csv"}))
+        actions.call("write_file", {"path": "Downloads/placas.csv", "content": "novo\n"})
+        again = actions.call("read_file", {"path": "Downloads/placas.csv"})
+        self.assertNotEqual(first, again)
+        self.assertIn("novo", again)
+
+    def test_repeated_search_does_not_hit_the_network_again(self):
+        response = Mock()
+        response.read.return_value = b'<a class="result__a" href="https://a.com">A</a><a class="result__snippet">s</a>'
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        with patch.object(actions, "urlopen", return_value=response) as urlopen:
+            actions.call("web_search", {"query": "rtx 4070"})
+            actions.call("web_search", {"query": "rtx 4070"})
+        urlopen.assert_called_once()
+
+
 class VirtualDesktopClientTests(unittest.TestCase):
     def test_closed_window_is_an_error_not_a_crash(self):
         from notchly import vdesk
@@ -827,6 +979,10 @@ class ComputerControlTests(unittest.TestCase):
         actions.computer("click", x=10, y=10)
         actions.reset_task()
         self.assertIn("image_path", actions.computer("click", x=10, y=10))
+
+    def test_garbled_action_name_still_works(self):
+        actions.computer("screenshot")
+        self.assertIn("image_path", actions.computer("open_app>", name="kate"))
 
     def test_disabled_or_unavailable_desktop_is_reported(self):
         with patch.object(actions, "allow_computer", False):

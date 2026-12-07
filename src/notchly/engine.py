@@ -41,8 +41,33 @@ VAD_CHUNK = 480
 PRE_ROLL_SECONDS = 0.3
 MAX_RECORD_SECONDS = 30
 START_TIMEOUT = 8
-MAX_TOOL_ROUNDS = 4
-COMPUTER_TOOL_ROUNDS = 15   # tarefas na tela precisam de vários passos (ver, clicar, conferir)
+MAX_TOOL_ROUNDS = 8
+COMPUTER_TOOL_ROUNDS = 25   # tarefas na tela precisam de vários passos (ver, clicar, conferir)
+MAX_NUDGES = 2              # vezes que o modelo é lembrado de agir em vez de só anunciar
+TRACE_STEPS = 12            # passos guardados no histórico para "continuar" saber o que já foi feito
+
+NUDGE = ("You only announced the next step and stopped. Do not announce it: do it now with a tool call. "
+         "If the whole request is already finished, give the final result instead.")
+LIMIT_NOTE = ("Step limit reached for this request. Tell the user in one or two short sentences what you "
+              "finished and what is still missing, and that they can say 'continue'. Do not promise to do "
+              "anything else now.")
+
+# Começos de frase que anunciam uma ação em vez de executá-la, nos seis idiomas
+ANNOUNCE = re.compile(
+    r"^(agora |então |ok,? )?(vou|vamos|irei|deixa eu|deixe-me|i'll|i will|let me|i'm going to|i am going to|"
+    r"now i|voy a|vamos a|déjame|je vais|laisse-moi|ich werde|lass mich|ich öffne|vado a|adesso|ora (apro|cerco|vado))\b",
+    re.I)
+
+
+def announces_without_acting(text):
+    """Texto que só promete o próximo passo ("Vou abrir o Calc:") em vez de dar o resultado."""
+    text = (text or "").strip()
+    if not text:
+        return False
+    if text.endswith(":"):
+        return True
+    sentences = [x for x in re.split(r"(?<=[.!?…])\s+", text) if x.strip()]
+    return bool(sentences) and bool(ANNOUNCE.match(sentences[-1].strip()))
 WAKE_COOLDOWN = 2.0
 
 
@@ -571,6 +596,9 @@ class Assistant:
             + (" or your own desktop" if actions.allow_computer and actions.desktop is not None else "") + ".\n"
             "While working on a task, do not narrate each step: at most one short sentence before starting, "
             "and never repeat something you already said.\n"
+            "Keep working with tool calls until the whole request is done; only reply without a tool call when "
+            "it is finished or you need something from the user. Never end with a promise like 'I will open...'.\n"
+            "Read and change files (CSV spreadsheets, notes) with read_file and write_file, not by opening an app.\n"
             "Terminal commands run without a terminal: never use interactive programs like nano or vim; write "
             "files with non-interactive commands.\n"
             "For a specific page, channel, video or item, search first, then open only the exact URL from a search result. "
@@ -648,12 +676,15 @@ class Assistant:
     def ask(self, user_text):
         actions.reset_task()
         self.said = []
+        self.task_steps = []
         self.task_watch = None
         self.current_speech = None
         try:
             self._ask(user_text)
         finally:
             self.stop_task_watch()
+            if self.interrupted and self.task_steps:
+                self.remember(user_text, "(Stopped by the user before finishing.)", self.task_steps)
             self.notch.detail("")
 
     def run_computer_action(self, arguments):
@@ -695,12 +726,17 @@ class Assistant:
         self.notch.state("thinking", self.text["thinking"])
         speech = None
         used_computer = False
+        steps = []
+        nudges = 0
+        self.task_steps = steps
         try:
             answer = ""
             rounds = 0
             while True:
                 limit = COMPUTER_TOOL_ROUNDS if used_computer else MAX_TOOL_ROUNDS
                 if rounds >= limit:
+                    log("Limite de passos atingido; pedindo um resumo do que falta.")
+                    messages.append({"role": "user", "content": LIMIT_NOTE})
                     speech = self.new_speech()
                     message = self.chat(messages, enable_tools=False, on_text=speech.add)
                     answer = (message.get("content") or "").strip() or self.text["tool_limit"]
@@ -714,8 +750,21 @@ class Assistant:
                     speech.cancel()
                     return
                 calls = message.get("tool_calls") or []
+                content = (message.get("content") or "").strip()
+                if not calls and nudges < MAX_NUDGES and announces_without_acting(content):
+                    # O modelo disse o que ia fazer e parou: lembra de agir de verdade
+                    nudges += 1
+                    log(f"Só anunciou o próximo passo; pedindo para continuar ({nudges}/{MAX_NUDGES}).")
+                    if speech.hold:
+                        speech.cancel()
+                    else:
+                        speech.finish()
+                    speech = None
+                    messages.append({"role": "assistant", "content": content})
+                    messages.append({"role": "user", "content": NUDGE})
+                    continue
                 if not calls:
-                    answer = (message.get("content") or "").strip()
+                    answer = content
                     break
                 # Algum comentário antes da ação ("vou abrir...") termina de ser falado antes de agir
                 if speech.hold:
@@ -730,7 +779,8 @@ class Assistant:
                     function = call.get("function", {})
                     name, arguments = function.get("name", ""), function.get("arguments", {})
                     log(f"Ação: {name} {json.dumps(arguments, ensure_ascii=False)}")
-                    self.notch.detail(actions.describe(name, arguments))
+                    steps.append(actions.describe(name, arguments))
+                    self.notch.detail(steps[-1])
                     self.notch.state("thinking", self.text["actions"].get(name, self.text["thinking"]))
                     if name == "computer":
                         used_computer = True
@@ -758,10 +808,18 @@ class Assistant:
         speech.finish()
         if not answer:
             return
+        self.remember(user_text, answer, steps)
+        self.task_steps = []   # já guardado; não repetir se a fala final for interrompida
+        log(f"{self.name}: {answer}")
+
+    def remember(self, user_text, answer, steps):
+        """Guarda a troca no histórico, com os passos feitos, para um "continua" depois."""
+        if steps:
+            done = "; ".join(steps[-TRACE_STEPS:])
+            answer = f"{answer}\n[Steps already done for this request: {done}]"
         self.conversation = (self.conversation + [
             {"role": "user", "content": user_text},
             {"role": "assistant", "content": answer}])[-8:]
-        log(f"{self.name}: {answer}")
 
     # ---------- laço principal ----------
 

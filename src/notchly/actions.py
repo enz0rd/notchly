@@ -6,6 +6,8 @@ Comandos de terminal e fechar apps pedem confirmação por voz.
 """
 
 import configparser
+import io
+import csv
 import hashlib
 import html
 import json
@@ -223,7 +225,9 @@ def open_url(url, browser=None):
 
 SCREEN_NOTE = (" You cannot see or read pages opened on the user's screen; to read a page yourself, use "
                "your own desktop (computer action=open_url).")
-USER_OPENS = set()      # buscas já abertas na tela do usuário neste pedido
+USER_OPENS = set()      # buscas/pastas já abertas na tela do usuário neste pedido
+CALL_CACHE = {}         # chamadas idênticas no mesmo pedido não são refeitas
+CACHEABLE = {"web_search", "open_folder", "open_url", "open_app", "read_file"}
 
 
 def _text(fragment):
@@ -310,8 +314,111 @@ def open_folder(path):
             target = HOME / target
     if not target.exists():
         return f"The folder {target} does not exist."
+    if str(target) in USER_OPENS:
+        return f"The folder {target} is already open on the user's screen."
+    USER_OPENS.add(str(target))
     launch(["xdg-open", str(target)])
-    return f"Opened folder {target}."
+    return (f"Opened folder {target} on the user's screen. To see or change files there yourself, "
+            "use read_file and write_file.")
+
+
+# ==========================================
+# ARQUIVOS (planilhas CSV, textos)
+# ==========================================
+
+READ_LIMIT = 20_000          # caracteres devolvidos ao modelo
+READ_MAX_BYTES = 2_000_000
+WRITE_MAX_CHARS = 200_000
+WRITABLE = {".csv", ".tsv", ".txt", ".md", ".json"}
+SEARCH_DIRS = ("DOWNLOAD", "DOCUMENTS", "DESKTOP")
+
+
+def _user_path(path, must_exist=False):
+    """Resolve um caminho falado ("downloads/x.csv", "~/Documentos/y.txt") dentro da pasta pessoal.
+
+    Pastas ocultas (.ssh, chaveiros, perfis de navegador...) ficam fora de alcance.
+    """
+    raw = str(path or "").strip()
+    if raw == "~" or raw.startswith("~/"):
+        raw = str(HOME) + raw[1:]
+    if not raw:
+        return None, "A file path is required."
+    target = Path(raw)
+    parts = [part for part in target.parts if part != "/"]
+    if parts and normalize(parts[0]) in XDG_FOLDERS and not target.exists():
+        target = xdg_user_dir(XDG_FOLDERS[normalize(parts[0])]).joinpath(*parts[1:])
+    elif not target.is_absolute():
+        target = HOME / target
+    if must_exist and not target.exists() and len(parts) == 1:
+        # Só o nome: procura nas pastas mais comuns
+        for kind in SEARCH_DIRS:
+            candidate = xdg_user_dir(kind) / parts[0]
+            if candidate.exists():
+                target = candidate
+                break
+    home = HOME.resolve()
+    resolved = target.resolve()
+    if resolved != home and home not in resolved.parents:
+        return None, f"{target} is outside the user's home folder; files there are off limits."
+    if any(part.startswith(".") for part in resolved.relative_to(home).parts):
+        return None, f"{target} is in a hidden folder; files there are off limits."
+    if must_exist and not resolved.is_file():
+        return None, f"The file {target} does not exist."
+    return resolved, None
+
+
+def read_file(path):
+    target, error = _user_path(path, must_exist=True)
+    if error:
+        return error
+    if target.stat().st_size > READ_MAX_BYTES:
+        return f"{target} is too large to read ({target.stat().st_size // 1024} KB)."
+    data = target.read_bytes()
+    if b"\0" in data[:8192]:
+        return f"{target} is not a text file (spreadsheets must be CSV to be read)."
+    text = data.decode("utf-8", errors="replace")
+    note = ""
+    if len(text) > READ_LIMIT:
+        text, note = text[:READ_LIMIT], f"\n[Only the first {READ_LIMIT} characters are shown.]"
+    return f"Contents of {target}:\n{text}{note}"
+
+
+def write_file(path, content):
+    target, error = _user_path(path)
+    if error:
+        return error
+    if not isinstance(content, str) or len(content) > WRITE_MAX_CHARS:
+        return "The content must be text of at most 200000 characters."
+    if target.suffix.lower() not in WRITABLE:
+        return f"Only text files can be written ({', '.join(sorted(WRITABLE))})."
+    if target.is_symlink() or (target.exists() and not target.is_file()):
+        return f"Refusing to write to {target}: it is not a regular file."
+    if confirm is None or not confirm(strings["confirm_edit"].format(files=target.name, path=target.parent)):
+        return "The user did not confirm; the file was not written."
+    existed = target.exists()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+    for key in [k for k in CALL_CACHE if k.startswith("read_file")]:
+        del CALL_CACHE[key]
+    return (f"{'Updated' if existed else 'Created'} {target} ({len(content.splitlines())} lines)."
+            + _csv_warning(target, content))
+
+
+def _csv_warning(target, content):
+    """Avisa quando as linhas da planilha têm números diferentes de colunas (vírgula sem aspas)."""
+    if target.suffix.lower() not in (".csv", ".tsv"):
+        return ""
+    delimiter = "\t" if target.suffix.lower() == ".tsv" else ","
+    try:
+        rows = [row for row in csv.reader(io.StringIO(content), delimiter=delimiter) if row]
+    except csv.Error as error:
+        return f" Warning: the spreadsheet is malformed ({error}); fix it and write it again."
+    if rows and len({len(row) for row in rows}) > 1:
+        header = len(rows[0])
+        bad = [i + 1 for i, row in enumerate(rows) if len(row) != header][:5]
+        return (f" Warning: lines {bad} do not have {header} columns like the header. Values containing "
+                "commas (like R$ 4.399,90) must be wrapped in double quotes. Fix it and write the file again.")
+    return ""
 
 
 def _validate_code_files(files):
@@ -587,6 +694,7 @@ def reset_task():
     """Começo de um novo pedido: esquece o histórico de ações repetidas."""
     RECENT.clear()
     USER_OPENS.clear()
+    CALL_CACHE.clear()
     SCREEN.update(x=None, y=None)
 
 
@@ -641,6 +749,7 @@ def computer(action, x=None, y=None, text=None, keys=None, direction=None, amoun
 
 
 def _computer(action, x, y, text, keys, direction, amount, to_x, to_y, name, url):
+    action = re.sub(r"[^a-z_]", "", str(action or "").lower())
     try:
         if action == "open_url" and not (url or "").strip():
             raise DesktopError("url is required for open_url (to just start an app, use action=open_app)")
@@ -740,6 +849,15 @@ def tools():
               ["url"]),
         _tool("open_folder", "Open a folder in the file manager (downloads, documents, pictures, desktop or a path).",
               {"path": {"type": "string"}}, ["path"]),
+        _tool("read_file", "Read a text file in the user's home folder, e.g. a CSV spreadsheet, notes or "
+                           "a list. Use it to see a file's contents; never open an app just to look at a file.",
+              {"path": {"type": "string", "description": "e.g. Downloads/precos.csv or ~/Documentos/notas.txt"}},
+              ["path"]),
+        _tool("write_file", "Create or overwrite a text file in the user's home folder (.csv, .tsv, .txt, "
+                            ".md, .json). To change a spreadsheet, read_file it first, then write the full new "
+                            "content. The user confirms by voice.",
+              {"path": {"type": "string"}, "content": {"type": "string", "description": "Complete file content"}},
+              ["path", "content"]),
         _tool("create_project", "Create a code project as real files. Use this instead of reciting generated code. "
                                  "Omit parent_directory when the user has not specified a folder; the assistant will ask by voice. "
                                  "Set open_in_editor=true only when asked to open it in a code editor.",
@@ -804,6 +922,7 @@ FUNCTIONS = {
     "edit_project_files": edit_project_files,
     "media_control": media_control, "take_screenshot": take_screenshot,
     "lock_screen": lock_screen, "run_command": run_command, "computer": computer,
+    "read_file": read_file, "write_file": write_file,
 }
 
 
@@ -847,6 +966,8 @@ def describe(name, arguments):
         return f"{name} {get('name', '')}"
     if name == "open_url":
         return _short(f"open_url {get('url', '')}")
+    if name in ("read_file", "write_file"):
+        return _short(f"{name} {get('path', '')}")
     if name == "open_folder":
         return _short(f"open_folder {get('path', '')}")
     if name == "create_project":
@@ -872,8 +993,15 @@ def call(name, arguments):
             arguments = json.loads(arguments or "{}")
         except ValueError:
             arguments = {}
+    key = f"{name} {json.dumps(arguments or {}, sort_keys=True, ensure_ascii=False)}"
+    if name in CACHEABLE and key in CALL_CACHE:
+        return ("You already made this exact call in this request; nothing new was done. "
+                f"Use the earlier result and move on to the next step: {CALL_CACHE[key]}")
     try:
-        return function(**(arguments or {}))
+        result = function(**(arguments or {}))
+        if name in CACHEABLE and isinstance(result, str):
+            CALL_CACHE[key] = result
+        return result
     except TypeError as error:
         return f"Invalid arguments for {name}: {error}"
     except Exception as error:
