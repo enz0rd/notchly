@@ -6,8 +6,9 @@ em que ele entrou pelo fluxo oficial (`claude auth login`). O Notchly não lê,
 copia nem guarda tokens ou credenciais: só executa o CLI e consulta
 `claude auth status`, do qual usa apenas loggedIn, authMethod e subscriptionType.
 
-Nesta fase o Claude só conversa (nenhuma ferramenta do Claude Code fica ativa):
-as ações no computador continuam com o modelo local (Ollama).
+Nenhuma ferramenta própria do Claude Code fica ativa: ele usa só as ferramentas
+do Notchly, por MCP (tool_bridge.py), que rodam no motor com as mesmas regras do
+modo local (confirmação por voz, área de trabalho da IA etc.).
 """
 
 import json
@@ -26,8 +27,8 @@ INSTALL_URL = "https://code.claude.com/docs"
 EXTRA_PATHS = ("~/.local/bin/claude", "~/.claude/local/claude", "/home/linuxbrew/.linuxbrew/bin/claude",
                "~/.npm-global/bin/claude", "/usr/local/bin/claude", "/usr/bin/claude")
 WORK_DIR = config.STATE_DIR / "claude-code"     # pasta vazia: nada de CLAUDE.md de projetos
-REQUEST_TIMEOUT = 300        # s no total por pedido
-SILENCE_TIMEOUT = 120        # s sem nenhuma saída do CLI
+REQUEST_TIMEOUT = 900        # s no total por pedido (tarefas com várias ações levam minutos)
+SILENCE_TIMEOUT = 120        # s sem saída do CLI nem ferramenta rodando
 SESSION_IDLE = 20 * 60       # depois disso, a próxima pergunta começa uma conversa nova
 TERMINALS = (("konsole", ["-e"]), ("gnome-terminal", ["--"]), ("kgx", ["--"]), ("ptyxis", ["--"]),
              ("xfce4-terminal", ["-x"]), ("kitty", []), ("alacritty", ["-e"]), ("foot", []),
@@ -126,10 +127,12 @@ class Session:
     """Uma conversa com o Claude Code em modo não interativo (`claude -p`), continuada
     com --resume. Só um pedido por vez; cancel() encerra o processo do pedido."""
 
-    def __init__(self, setting="", model="", log=print):
+    def __init__(self, setting="", model="", log=print, mcp_config=None):
         self.setting = setting
         self.model = model
         self.log = log
+        self.mcp_config = mcp_config      # ferramentas do Notchly (None: só conversa)
+        self.activity = 0.0
         self.session_id = None
         self.last_used = 0.0
         self.proc = None
@@ -139,13 +142,21 @@ class Session:
     def reset(self):
         self.session_id = None
 
+    def touch(self):
+        """Uma ferramenta do Notchly está rodando: o CLI está esperando, não travado."""
+        self.activity = time.monotonic()
+
     def command(self, executable, system_prompt):
         argv = [executable, "-p", "--output-format", "stream-json", "--verbose",
                 "--include-partial-messages",
-                "--tools", "",                       # nesta fase: só conversa
+                "--tools", "",                       # nenhuma ferramenta própria do Claude Code
                 "--permission-mode", "dontAsk", "--permission-prompts", "none",
-                "--safe-mode",                       # sem hooks, plugins, MCP e CLAUDE.md do usuário
-                "--system-prompt", system_prompt,
+                "--setting-sources", "",             # sem settings, hooks, plugins e CLAUDE.md do usuário
+                "--disable-slash-commands",
+                "--strict-mcp-config"]               # só o MCP do Notchly, nunca os do usuário
+        if self.mcp_config:
+            argv += ["--mcp-config", str(self.mcp_config), "--allowedTools", "mcp__notchly"]
+        argv += ["--system-prompt", system_prompt,
                 "--system-prompt-snapshot", "off"]   # data/hora e idioma do prompt sempre atuais
         if self.model:
             argv += ["--model", self.model]
@@ -200,13 +211,21 @@ class Session:
                     continue
                 kind = event.get("type")
                 if kind == "system" and event.get("subtype") == "init":
-                    if event.get("tools"):
-                        self.log(f"Claude Code: ferramentas inesperadas ativas: {event.get('tools')}")
+                    unexpected = [t for t in event.get("tools") or [] if not str(t).startswith("mcp__notchly__")]
+                    if unexpected:
+                        self.log(f"Claude Code: ferramentas inesperadas ativas: {unexpected}")
                     source = event.get("apiKeySource")
                     if source and source != "none":
                         self.log(f"Claude Code: usando chave de API ({source}), não a assinatura.")
                 elif kind == "stream_event":
-                    delta = (event.get("event") or {}).get("delta") or {}
+                    inner = event.get("event") or {}
+                    block = inner.get("content_block") or {}
+                    if inner.get("type") == "content_block_start" and block.get("type") == "text" and parts:
+                        # Texto novo depois de uma ferramenta: não grudar na frase anterior
+                        parts.append("\n")
+                        if on_text is not None:
+                            on_text("\n")
+                    delta = inner.get("delta") or {}
                     if delta.get("type") == "text_delta" and delta.get("text"):
                         if first is None:
                             first = time.monotonic() - started
@@ -251,7 +270,8 @@ class Session:
     def _watch(self, proc, last_output, started):
         while proc.poll() is None:
             now = time.monotonic()
-            if now - last_output[0] > SILENCE_TIMEOUT or now - started > REQUEST_TIMEOUT:
+            quiet = now - max(last_output[0], self.activity)
+            if quiet > SILENCE_TIMEOUT or now - started > REQUEST_TIMEOUT:
                 self.log("Claude Code demorou demais; encerrando o pedido.")
                 self._stop(proc)
                 return

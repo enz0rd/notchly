@@ -140,8 +140,10 @@ class SessionTest(FakeCliTest):
         self.assertEqual(second["args"][second["args"].index("--resume") + 1], "sessao-1")
         args = first["args"]
         self.assertEqual(args[args.index("--tools") + 1], "")
-        for flag in ("-p", "--safe-mode", "--include-partial-messages"):
+        for flag in ("-p", "--strict-mcp-config", "--disable-slash-commands", "--include-partial-messages"):
             self.assertIn(flag, args)
+        self.assertEqual(args[args.index("--setting-sources") + 1], "")   # nada do ~/.claude do usuário
+        self.assertNotIn("--mcp-config", args)                            # sem ponte: só conversa
         self.assertNotIn("--bare", args)            # --bare não usa a conta (só chave de API)
         self.assertEqual(args[args.index("--model") + 1], "sonnet")
         self.assertEqual(args[args.index("--system-prompt-snapshot") + 1], "off")
@@ -198,6 +200,10 @@ class EngineTest(unittest.TestCase):
         assistant.text = {"thinking": "pensando", "llm_error": "erro", "claude_login": "Entre na conta."}
         assistant.notch = Mock()
         assistant.claude = claude
+        assistant.bridge = None
+        assistant.task_steps = []
+        assistant.start_task_watch = Mock()
+        assistant.stop_task_watch = Mock()
         assistant.spoken = []
         assistant.speak = lambda text, interruptible=False: assistant.spoken.append(text)
         assistant.play_speech = lambda source, interruptible=False, stop=None: \
@@ -210,6 +216,7 @@ class EngineTest(unittest.TestCase):
         def ask(prompt, system_prompt, on_text):
             self.assertIn("Reply in Portuguese", prompt)
             self.assertIn("you have no tools", system_prompt)
+            assistant.start_task_watch.assert_called_once()   # chamar o assistente cancela o pedido
             on_text("Olá! Tudo bem por aqui. ")
             return "Olá! Tudo bem por aqui."
 
@@ -248,3 +255,54 @@ class EngineTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class InterruptDuringToolsTest(unittest.TestCase):
+    def test_wake_word_during_a_tool_cancels_the_cli(self):
+        import threading
+        assistant = EngineTest.make_assistant(None, Mock())
+        cancelled = threading.Event()
+        claude = assistant.claude
+
+        def ask(prompt, system_prompt, on_text):
+            assistant.interrupted = True          # frase de ativação ouvida no meio de uma ação
+            if not cancelled.wait(2):
+                raise AssertionError("not cancelled")
+            raise claude_code.Cancelled()
+
+        claude.ask.side_effect = ask
+        claude.cancel.side_effect = cancelled.set
+        assistant._ask = Mock()
+        assistant.ask("pesquisa preços")
+        self.assertTrue(cancelled.is_set())
+        self.assertEqual(assistant.spoken, [])
+        assistant._ask.assert_not_called()
+
+
+class NoRepeatAfterActionsTest(unittest.TestCase):
+    def test_failure_after_an_action_does_not_redo_it_with_ollama(self):
+        assistant = EngineTest.make_assistant(None, Mock())
+
+        def ask(prompt, system_prompt, on_text):
+            assistant.claude_calls = 1              # já gravou um arquivo pela ponte
+            assistant.task_steps.append("write_file Documentos/precos.csv")
+            raise claude_code.ClaudeCodeError("Claude Code stopped without an answer", "error")
+
+        assistant.claude.ask.side_effect = ask
+        assistant._ask = Mock()
+        assistant.text["claude_error"] = "O Claude Code não respondeu."
+        assistant.ask("cria a planilha")
+        assistant._ask.assert_not_called()
+        self.assertEqual(assistant.spoken, ["O Claude Code não respondeu."])
+        self.assertIn("write_file Documentos/precos.csv", assistant.conversation[-1]["content"])
+
+
+class McpArgsTest(FakeCliTest):
+    def test_bridge_tools_are_the_only_ones_allowed(self):
+        session = claude_code.Session(str(self.cli), "", log=lambda *_: None, mcp_config="/tmp/x/tools.json")
+        session.ask("oi", "p")
+        args = self.calls()[0]["args"]
+        self.assertEqual(args[args.index("--mcp-config") + 1], "/tmp/x/tools.json")
+        self.assertEqual(args[args.index("--allowedTools") + 1], "mcp__notchly")
+        self.assertEqual(args[args.index("--tools") + 1], "")
+        self.assertNotIn("--model", args)

@@ -111,12 +111,15 @@ e fala a resposta enquanto ela chega.
   do `claude auth status` ele usa só "conectado", o tipo de login e o plano.
 - **Limites**: os pedidos contam nos limites da sua assinatura, junto com o seu uso do Claude Code.
   As conversas ficam no histórico do Claude Code (pasta de projetos dele), como qualquer sessão.
-- **Nesta versão o Claude só conversa**: nenhuma ferramenta do Claude Code fica ativa. Abrir apps,
-  pesquisar, ler páginas e usar a área de trabalho continuam com o modelo local. Se o Claude Code
-  falhar (sem login, limite atingido), o Notchly avisa e responde com o Ollama
-  (`"claude_code_fallback": false` no `config.json` desliga isso).
-- **Isolamento**: roda numa pasta vazia do Notchly, com `--safe-mode` (sem hooks, plugins, MCP e
-  CLAUDE.md seus) e sem permissões para agir.
+- **Ferramentas do Notchly**: nenhuma ferramenta própria do Claude Code fica ativa. O Claude usa as do
+  Notchly (pesquisar, ler páginas, ler e gravar arquivos, abrir apps e sites, área de trabalho da IA,
+  comandos), por um servidor MCP do próprio Notchly. Elas rodam no Notchly com as mesmas regras do modo
+  local: gravar arquivos, comandos e teclas perigosas pedem confirmação por voz, e chamar o assistente
+  cancela o pedido. Se o Claude Code falhar (sem login, limite atingido), o Notchly avisa e responde com
+  o Ollama (`"claude_code_fallback": false` no `config.json` desliga isso).
+- **Isolamento**: roda numa pasta vazia do Notchly, sem carregar settings, hooks, plugins, servidores
+  MCP e CLAUDE.md seus (`--setting-sources ""`, `--strict-mcp-config`). A conexão com o servidor MCP
+  usa um socket só seu e um código aleatório a cada execução.
 - Opções no `config.json`: `ai_provider` (`ollama` ou `claude_code`), `claude_code_model`
   (`sonnet`, `opus`, `haiku`…) e `claude_code_executable` (caminho do `claude`, se não estiver no PATH).
 
@@ -191,6 +194,7 @@ src/notchly/textnorm.py   números, moedas, graus, horas e datas por extenso
 src/notchly/vdesk.py      área de trabalho da IA (Xephyr + XTEST, mouse e teclado próprios)
 src/notchly/web.py        leitura de páginas (HTTP e DevTools do navegador da IA)
 src/notchly/claude_code.py   Claude Code do usuário como cérebro opcional (CLI oficial)
+src/notchly/tool_bridge.py   ferramentas do Notchly para o Claude Code (servidor MCP)
 src/notchly/notch.py      notch animado (Python do sistema, GTK4)
 src/notchly/tray.py       ícone na bandeja (Python do sistema, Gio)
 src/notchly/setup_wizard.py  instalador e configurações (GTK4)

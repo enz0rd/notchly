@@ -45,6 +45,7 @@ UPDATE_EXIT = 75             # código de saída: reiniciar na versão nova
 MAX_TOOL_ROUNDS = 8
 COMPUTER_TOOL_ROUNDS = 25   # tarefas na tela precisam de vários passos (ver, clicar, conferir)
 MAX_NUDGES = 2              # vezes que o modelo é lembrado de agir em vez de só anunciar
+CLAUDE_TOOL_CALLS = 30      # ações por pedido no modo Claude Code
 TRACE_STEPS = 12            # passos guardados no histórico para "continuar" saber o que já foi feito
 
 NUDGE = ("You only announced the next step and stopped. Do not announce it: do it now with a tool call. "
@@ -370,10 +371,15 @@ class Assistant:
                 "(Fedora: xorg-x11-server-Xephyr, Ubuntu/Debian: xserver-xephyr).")
         actions.TMP = self.tmp
         self.claude = None
+        self.bridge = None
+        self.bridge_lock = threading.Lock()
         if cfg.get("ai_provider") == "claude_code":
             from .claude_code import Session
-            self.claude = Session(cfg.get("claude_code_executable", ""), cfg.get("claude_code_model", ""), log)
-            log("Cérebro: Claude Code (conta do usuário, experimental).")
+            mcp_config = self.start_claude_bridge()
+            self.claude = Session(cfg.get("claude_code_executable", ""), cfg.get("claude_code_model", ""), log,
+                                  mcp_config=mcp_config)
+            log("Cérebro: Claude Code (conta do usuário, experimental)"
+                + (", com as ferramentas do Notchly." if mcp_config else ", só conversa."))
         actions.search_config = {"searxng_url": cfg.get("searxng_url", ""),
                                  "brave_api_key": cfg.get("brave_api_key", ""), "language": self.language}
         self.watch_paused = threading.Event()
@@ -915,7 +921,11 @@ class Assistant:
         log(f"{self.name}: {answer}")
 
     def claude_system_prompt(self):
-        """Prompt do modo Claude Code: só conversa nesta fase, sem ferramentas."""
+        """Prompt do modo Claude Code. Com a ponte, as ferramentas são as mesmas do modo local."""
+        if getattr(self, "bridge", None) is not None:
+            return (self.system_prompt() + "\n"
+                    "Your tools come from Notchly's MCP server (their names start with mcp__notchly__). Your "
+                    "replies are spoken aloud: keep them short and never use markdown, lists or emojis.")
         return (
             f"You are {self.name}, a personal voice assistant on the user's Linux computer. Your replies are "
             "spoken aloud by a speech synthesizer.\n"
@@ -926,14 +936,62 @@ class Assistant:
             "Be natural, warm and concise: this is a spoken conversation, so keep answers short (a few "
             "sentences) unless the user asks for detail, and never use markdown, lists, tables, code blocks "
             "or emojis. Write numbers, dates and times the way they are normally read.\n"
-            "In this mode you have no tools: you cannot open apps or websites, search the internet, read or "
+            "Right now you have no tools: you cannot open apps or websites, search the internet, read or "
             "write files, run commands or see the screen. If the user asks for any of that, say in one short "
-            "sentence that actions on the computer and web searches work in the local model mode, which they "
-            "can choose in the settings. Never claim you did something on the computer.\n"
+            "sentence that it is not available at the moment. Never claim you did something on the computer.\n"
             "Your knowledge has a cutoff date; for news, prices or anything that changes, say you cannot check "
             "it right now instead of guessing.\n"
             f"Current date and time: {datetime.now():%Y-%m-%d %H:%M}."
         )
+
+    def start_claude_bridge(self):
+        """Ferramentas do Notchly para o Claude Code (MCP). Sem a ponte, o Claude só conversa."""
+        from .tool_bridge import BridgeServer
+
+        try:
+            self.bridge = BridgeServer(actions.tools, self.bridge_call, log)
+            return self.bridge.mcp_config(sys.executable, APP_ROOT / "run.py")
+        except OSError as error:
+            log(f"Ferramentas para o Claude Code indisponíveis: {error}")
+            self.bridge = None
+            return None
+
+    def bridge_call(self, name, arguments):
+        """Ferramenta pedida pelo Claude Code: roda aqui, com as regras do modo local."""
+        from .tool_bridge import tool_result
+
+        with self.bridge_lock:
+            if not getattr(self, "claude_busy", False):
+                return {"text": "No request is in progress; do nothing.", "error": True}
+            if self.interrupted:
+                return {"text": "The user stopped this request. Stop now without calling more tools.",
+                        "error": True}
+            if name not in {tool["function"]["name"] for tool in actions.tools()}:
+                return {"text": f"Unknown or disabled tool: {name}", "error": True}
+            self.claude_calls += 1
+            if self.claude_calls > CLAUDE_TOOL_CALLS:
+                return {"text": LIMIT_NOTE, "error": True}
+            self.claude.touch()
+            # O que foi dito antes da ação termina de ser falado; daqui em diante só a resposta final
+            speech = getattr(self, "current_speech", None)
+            if speech is not None:
+                if speech.hold:
+                    speech.cancel()
+                else:
+                    speech.finish()
+            self.new_speech(hold=True)
+            log(f"Ação: {name} {json.dumps(arguments, ensure_ascii=False)}")
+            self.task_steps.append(actions.describe(name, arguments))
+            self.notch.detail(self.task_steps[-1])
+            self.notch.state("thinking", self.text["actions"].get(name, self.text["thinking"]))
+            try:
+                output = actions.call(name, arguments)
+            finally:
+                self.claude.touch()
+            output_text = output.get("message", "") if isinstance(output, dict) else str(output)
+            log(f"Resultado: {output_text[:300]}")
+            self.notch.state("thinking", self.text["thinking"])
+            return tool_result(output)
 
     def _ask_claude(self, user_text):
         """Pedido respondido pelo Claude Code (conta do usuário), falado em streaming."""
@@ -942,21 +1000,49 @@ class Assistant:
         expected, reminder = self.language_reminder(user_text)
         self.expected_language = LANGUAGES.get(expected, self.lang).get("whisper")
         self.notch.state("thinking", self.text["thinking"])
-        speech = self.new_speech()
+        # Do começo ao fim do pedido (inclusive durante as ações), chamar o assistente cancela
+        self.start_task_watch()
+        self.new_speech()
+        self.claude_calls = 0
+        self.claude_busy = True
+        done = threading.Event()
+
+        def cancel_when_interrupted():
+            while not done.wait(0.1):
+                if self.interrupted:
+                    self.claude.cancel()
+                    return
+
+        threading.Thread(target=cancel_when_interrupted, daemon=True).start()
         try:
-            answer = self.claude.ask(user_text + reminder, self.claude_system_prompt(), on_text=speech.add)
+            answer = self.claude.ask(user_text + reminder, self.claude_system_prompt(),
+                                     on_text=lambda delta: self.current_speech.add(delta))
         except claude_code.Cancelled:
-            speech.cancel()
+            self.current_speech.cancel()
             return
         except (claude_code.ClaudeCodeError, OSError) as error:
-            speech.cancel()
+            self.current_speech.cancel()
+            if self.interrupted:
+                return
             kind = getattr(error, "kind", "error")
             log(f"Claude Code: {error}")
             self.speak(self.text.get(f"claude_{kind}", self.text["llm_error"]))
+            if self.claude_calls:
+                # Já agiu (gravou arquivo, abriu app…): refazer tudo com o Ollama repetiria as ações.
+                # Os passos ficam no histórico para um "continua" depois.
+                self.remember(user_text, "(Stopped by an error before finishing.)", self.task_steps)
+                self.task_steps = []
+                return
             if self.cfg.get("claude_code_fallback", True) and not self.interrupted:
                 log("Respondendo com o modelo local (Ollama).")
+                self.stop_task_watch()
+                self.task_steps = []
                 self._ask(user_text)
             return
+        finally:
+            done.set()
+            self.claude_busy = False
+        speech = self.current_speech
         if self.interrupted:
             speech.cancel()
             return
@@ -965,7 +1051,8 @@ class Assistant:
         speech.finish()
         if not answer:
             return
-        self.remember(user_text, answer, [])
+        self.remember(user_text, answer, self.task_steps)
+        self.task_steps = []
         current = getattr(self, "reply_language", None) or self.lang.get("whisper")
         if current:
             self.reply_language = textlang.detect(answer, current)
@@ -1102,6 +1189,8 @@ class Assistant:
                 actions.desktop.stop()
             if self.claude is not None:
                 self.claude.cancel()
+            if self.bridge is not None:
+                self.bridge.close()
             shutil.rmtree(self.tmp, ignore_errors=True)
 
 
