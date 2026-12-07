@@ -83,6 +83,17 @@ UI = {
         "ollama_retry": "Verificar de novo",
         "ollama_installing": "Instalando o Ollama (vai pedir sua senha)…",
         "model": "Modelo de IA (Ollama)",
+        "provider": "Cérebro da IA",
+        "provider_ollama": "Ollama (local, no seu computador)",
+        "provider_claude": "Claude Code instalado, com a sua conta Claude (experimental)",
+        "claude_hint": "Usa o Claude Code oficial que você instalou e os limites da sua assinatura. O Notchly não vê nem guarda suas credenciais. Nesta versão o Claude só conversa: ações no computador e pesquisas usam o modelo local, que também responde se o Claude falhar.",
+        "claude_missing_ui": "✗ Claude Code não encontrado. Instale pelas instruções oficiais: {url}",
+        "claude_logged_out": "Claude Code {version} encontrado, mas sem conta conectada.",
+        "claude_ok": "✓ Claude Code {version} conectado (plano {plan}).",
+        "claude_api": "✓ Claude Code {version} conectado com cobrança pela API (Console).",
+        "claude_login_btn": "Entrar na conta (abre o terminal)",
+        "claude_model": "Modelo do Claude",
+        "claude_needed": "Instale o Claude Code e entre na sua conta, ou escolha o Ollama.",
         "model_hint": "Modelos já baixados aparecem primeiro. Modelos maiores respondem melhor, mas são mais lentos.",
         "whisper": "Precisão do reconhecimento de fala",
         "whisper_base": "Rápido (148 MB)",
@@ -149,6 +160,17 @@ UI = {
         "ollama_retry": "Check again",
         "ollama_installing": "Installing Ollama (it will ask for your password)…",
         "model": "AI model (Ollama)",
+        "provider": "AI brain",
+        "provider_ollama": "Ollama (local, on your computer)",
+        "provider_claude": "Installed Claude Code, with your Claude account (experimental)",
+        "claude_hint": "Uses the official Claude Code you installed and your subscription's limits. Notchly never sees or stores your credentials. In this version Claude only talks: actions on the computer and web searches use the local model, which also answers if Claude fails.",
+        "claude_missing_ui": "✗ Claude Code not found. Install it with the official instructions: {url}",
+        "claude_logged_out": "Claude Code {version} found, but no account is signed in.",
+        "claude_ok": "✓ Claude Code {version} signed in ({plan} plan).",
+        "claude_api": "✓ Claude Code {version} signed in with API billing (Console).",
+        "claude_login_btn": "Sign in (opens a terminal)",
+        "claude_model": "Claude model",
+        "claude_needed": "Install Claude Code and sign in, or choose Ollama.",
         "model_hint": "Models you already have are listed first. Bigger models answer better but are slower.",
         "whisper": "Speech recognition accuracy",
         "whisper_base": "Fast (148 MB)",
@@ -215,6 +237,17 @@ UI = {
         "ollama_retry": "Comprobar de nuevo",
         "ollama_installing": "Instalando Ollama (pedirá tu contraseña)…",
         "model": "Modelo de IA (Ollama)",
+        "provider": "Cerebro de la IA",
+        "provider_ollama": "Ollama (local, en tu computadora)",
+        "provider_claude": "Claude Code instalado, con tu cuenta de Claude (experimental)",
+        "claude_hint": "Usa el Claude Code oficial que instalaste y los límites de tu suscripción. Notchly no ve ni guarda tus credenciales. En esta versión Claude solo conversa: las acciones en la computadora y las búsquedas usan el modelo local, que también responde si Claude falla.",
+        "claude_missing_ui": "✗ No se encontró Claude Code. Instálalo con las instrucciones oficiales: {url}",
+        "claude_logged_out": "Claude Code {version} encontrado, pero sin cuenta conectada.",
+        "claude_ok": "✓ Claude Code {version} conectado (plan {plan}).",
+        "claude_api": "✓ Claude Code {version} conectado con facturación por API (Console).",
+        "claude_login_btn": "Iniciar sesión (abre la terminal)",
+        "claude_model": "Modelo de Claude",
+        "claude_needed": "Instala Claude Code e inicia sesión, o elige Ollama.",
         "model_hint": "Los modelos ya descargados aparecen primero. Los más grandes responden mejor, pero son más lentos.",
         "whisper": "Precisión del reconocimiento de voz",
         "whisper_base": "Rápido (148 MB)",
@@ -282,6 +315,17 @@ UI = {
         "ollama_retry": "Vérifier à nouveau",
         "ollama_installing": "Installation d'Ollama (votre mot de passe sera demandé)…",
         "model": "Modèle d'IA (Ollama)",
+        "provider": "Cerveau de l'IA",
+        "provider_ollama": "Ollama (local, sur votre ordinateur)",
+        "provider_claude": "Claude Code installé, avec votre compte Claude (expérimental)",
+        "claude_hint": "Utilise le Claude Code officiel que vous avez installé et les limites de votre abonnement. Notchly ne voit ni ne conserve vos identifiants. Dans cette version, Claude ne fait que converser : les actions sur l'ordinateur et les recherches utilisent le modèle local, qui répond aussi si Claude échoue.",
+        "claude_missing_ui": "✗ Claude Code introuvable. Installez-le avec les instructions officielles : {url}",
+        "claude_logged_out": "Claude Code {version} trouvé, mais aucun compte connecté.",
+        "claude_ok": "✓ Claude Code {version} connecté (forfait {plan}).",
+        "claude_api": "✓ Claude Code {version} connecté avec facturation API (Console).",
+        "claude_login_btn": "Se connecter (ouvre un terminal)",
+        "claude_model": "Modèle Claude",
+        "claude_needed": "Installez Claude Code et connectez-vous, ou choisissez Ollama.",
         "model_hint": "Les modèles déjà téléchargés apparaissent en premier. Les plus grands répondent mieux mais sont plus lents.",
         "whisper": "Précision de la reconnaissance vocale",
         "whisper_base": "Rapide (148 Mo)",
@@ -348,6 +392,17 @@ UI = {
         "ollama_retry": "Erneut prüfen",
         "ollama_installing": "Installiere Ollama (fragt nach deinem Passwort)…",
         "model": "KI-Modell (Ollama)",
+        "provider": "KI-Gehirn",
+        "provider_ollama": "Ollama (lokal, auf deinem Computer)",
+        "provider_claude": "Installiertes Claude Code mit deinem Claude-Konto (experimentell)",
+        "claude_hint": "Nutzt das offizielle Claude Code, das du installiert hast, und die Limits deines Abos. Notchly sieht und speichert deine Zugangsdaten nicht. In dieser Version unterhält sich Claude nur: Aktionen am Computer und Websuchen nutzen das lokale Modell, das auch antwortet, wenn Claude ausfällt.",
+        "claude_missing_ui": "✗ Claude Code nicht gefunden. Installiere es nach der offiziellen Anleitung: {url}",
+        "claude_logged_out": "Claude Code {version} gefunden, aber kein Konto angemeldet.",
+        "claude_ok": "✓ Claude Code {version} angemeldet (Tarif {plan}).",
+        "claude_api": "✓ Claude Code {version} mit API-Abrechnung (Console) angemeldet.",
+        "claude_login_btn": "Anmelden (öffnet ein Terminal)",
+        "claude_model": "Claude-Modell",
+        "claude_needed": "Installiere Claude Code und melde dich an, oder wähle Ollama.",
         "model_hint": "Bereits heruntergeladene Modelle stehen oben. Größere Modelle antworten besser, sind aber langsamer.",
         "whisper": "Genauigkeit der Spracherkennung",
         "whisper_base": "Schnell (148 MB)",
@@ -414,6 +469,17 @@ UI = {
         "ollama_retry": "Controlla di nuovo",
         "ollama_installing": "Installo Ollama (verrà chiesta la password)…",
         "model": "Modello di IA (Ollama)",
+        "provider": "Cervello dell'IA",
+        "provider_ollama": "Ollama (locale, sul tuo computer)",
+        "provider_claude": "Claude Code installato, con il tuo account Claude (sperimentale)",
+        "claude_hint": "Usa il Claude Code ufficiale che hai installato e i limiti del tuo abbonamento. Notchly non vede né conserva le tue credenziali. In questa versione Claude conversa soltanto: le azioni sul computer e le ricerche usano il modello locale, che risponde anche se Claude non funziona.",
+        "claude_missing_ui": "✗ Claude Code non trovato. Installalo con le istruzioni ufficiali: {url}",
+        "claude_logged_out": "Claude Code {version} trovato, ma nessun account collegato.",
+        "claude_ok": "✓ Claude Code {version} collegato (piano {plan}).",
+        "claude_api": "✓ Claude Code {version} collegato con fatturazione API (Console).",
+        "claude_login_btn": "Accedi (apre un terminale)",
+        "claude_model": "Modello Claude",
+        "claude_needed": "Installa Claude Code e accedi, oppure scegli Ollama.",
         "model_hint": "I modelli già scaricati compaiono per primi. Quelli più grandi rispondono meglio ma sono più lenti.",
         "whisper": "Precisione del riconoscimento vocale",
         "whisper_base": "Veloce (148 MB)",
@@ -812,7 +878,40 @@ class Wizard(Gtk.ApplicationWindow):
 
     def page_ai(self):
         box = self.page(T["ai_h"])
+        box.append(label(T["provider"], "field-label"))
+        self.provider_keys = ["ollama", "claude_code"]
+        current = self.cfg.get("ai_provider", "ollama")
+        self.provider_dd = string_dropdown([T["provider_ollama"], T["provider_claude"]],
+                                           self.provider_keys.index(current) if current in self.provider_keys else 0)
+        self.provider_dd.connect("notify::selected", lambda *_: self.on_provider_changed())
+        box.append(self.provider_dd)
+
+        # Claude Code do usuário: o login é feito pelo próprio CLI, num terminal
+        self.claude_ok = False
+        self.claude_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=4)
+        self.claude_label = label("", "body")
+        self.claude_label.set_selectable(True)
+        self.claude_box.append(self.claude_label)
+        claude_row = Gtk.Box(spacing=8)
+        self.claude_login_btn = Gtk.Button(label=T["claude_login_btn"])
+        self.claude_login_btn.connect("clicked", self.on_claude_login)
+        claude_retry = Gtk.Button(label=T["ollama_retry"])
+        claude_retry.connect("clicked", lambda *_: self.check_claude())
+        claude_row.append(self.claude_login_btn)
+        claude_row.append(claude_retry)
+        self.claude_box.append(claude_row)
+        self.claude_box.append(label(T["claude_model"], "field-label"))
+        self.claude_model_entry = Gtk.ComboBoxText.new_with_entry()
+        for alias in ("sonnet", "opus", "haiku"):
+            self.claude_model_entry.append_text(alias)
+        self.claude_model_entry.get_child().set_text(self.cfg.get("claude_code_model") or "sonnet")
+        self.claude_box.append(self.claude_model_entry)
+        self.claude_box.append(label(T["claude_hint"], "hint"))
+        self.claude_box.set_visible(current == "claude_code")
+        box.append(self.claude_box)
+
         self.ollama_label = label("", "body")
+        self.ollama_label.set_margin_top(8)
         box.append(self.ollama_label)
         row = Gtk.Box(spacing=8)
         self.ollama_install_btn = Gtk.Button(label=T["ollama_install"])
@@ -940,6 +1039,8 @@ class Wizard(Gtk.ApplicationWindow):
             self.meter.stop()
         if name == "ai":
             self.check_ollama()
+            if self.provider() == "claude_code":
+                self.check_claude()
         if name == "summary":
             self.fill_summary()
         if name == "install":
@@ -956,7 +1057,10 @@ class Wizard(Gtk.ApplicationWindow):
                 return
             if name == "name" and not self.validate_name():
                 return
-            if name == "ai" and not self.ollama_ok:
+            if name == "ai" and self.provider() == "claude_code" and not self.claude_ok:
+                self.status.set_text(T["claude_needed"])
+                return
+            if name == "ai" and self.provider() == "ollama" and not self.ollama_ok:
                 self.status.set_text(T["ollama_needed"])
                 return
         self.index = max(0, min(self.index + step, len(self.pages) - 1))
@@ -1164,6 +1268,65 @@ class Wizard(Gtk.ApplicationWindow):
     def model(self):
         return self.model_entry.get_child().get_text().strip() or SUGGESTED_LLMS[0]
 
+    def provider(self):
+        return self.provider_keys[self.provider_dd.get_selected()]
+
+    def claude_model(self):
+        return self.claude_model_entry.get_child().get_text().strip() or "sonnet"
+
+    def on_provider_changed(self):
+        claude = self.provider() == "claude_code"
+        self.claude_box.set_visible(claude)
+        self.status.set_text("")
+        if claude:
+            self.check_claude()
+
+    def check_claude(self, then=None):
+        from notchly import claude_code
+
+        setting = self.cfg.get("claude_code_executable", "")
+
+        def work():
+            GLib.idle_add(done, claude_code.diagnose(setting))
+
+        def done(info):
+            self.claude_ok = info["installed"] and info["logged_in"]
+            version = info.get("version") or "?"
+            if not info["installed"]:
+                text = T["claude_missing_ui"].format(url=claude_code.INSTALL_URL)
+            elif not info["logged_in"]:
+                text = T["claude_logged_out"].format(version=version)
+            elif info["method"] == "claude.ai":
+                text = T["claude_ok"].format(version=version, plan=info["plan"] or "?")
+            else:
+                text = T["claude_api"].format(version=version)
+            self.claude_label.set_text(text)
+            for css, on in (("ok", self.claude_ok), ("bad", not self.claude_ok)):
+                (self.claude_label.add_css_class if on else self.claude_label.remove_css_class)(css)
+            self.claude_login_btn.set_visible(info["installed"] and not self.claude_ok)
+            if then is not None:
+                then(info)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_claude_login(self, *_):
+        from notchly import claude_code
+
+        try:
+            claude_code.start_login(self.cfg.get("claude_code_executable", ""))
+        except claude_code.ClaudeCodeError as error:
+            self.status.set_text(T["error"].format(error=error))
+            return
+        # Confere a cada 3 s, por até 3 minutos, se o login no terminal terminou
+        tries = [60]
+
+        def poll():
+            tries[0] -= 1
+            self.check_claude(then=lambda info: None)
+            return GLib.SOURCE_CONTINUE if tries[0] > 0 and not self.claude_ok else GLib.SOURCE_REMOVE
+
+        GLib.timeout_add_seconds(3, poll)
+
     # ---------- resumo e instalação ----------
 
     def install_path(self):
@@ -1183,6 +1346,8 @@ class Wizard(Gtk.ApplicationWindow):
             mb += self.voice().get("size_mb", 63)
         if self.needs_vosk() and not config.vosk_path(LANGUAGES[self.language()]["vosk"]["name"]).exists():
             mb += LANGUAGES[self.language()]["vosk"]["size_mb"]
+        if self.provider() == "claude_code":
+            return mb
         if not hasattr(self, "installed_models"):
             try:
                 tags = ollama_get(self.cfg["ollama_url"], "/api/tags", timeout=2)
@@ -1198,7 +1363,8 @@ class Wizard(Gtk.ApplicationWindow):
         self.summary_label.set_text(T["summary"].format(
             name=self.name_entry.get_text().strip(), phrase=self.phrase(),
             language=LANGUAGES[self.language()]["label"], voice=self.voice()["label"],
-            model=self.model(), whisper=T[f"whisper_{whisper}"], mb=self.download_mb()))
+            model=(f"Claude Code ({self.claude_model()})" if self.provider() == "claude_code" else self.model()),
+            whisper=T[f"whisper_{whisper}"], mb=self.download_mb()))
 
     def collect(self):
         cfg = dict(self.cfg)
@@ -1211,6 +1377,8 @@ class Wizard(Gtk.ApplicationWindow):
             "microphone": self.microphone(),
             "whisper_model": self.whisper_keys[self.whisper_dd.get_selected()],
             "ollama_model": self.model(),
+            "ai_provider": self.provider(),
+            "claude_code_model": self.claude_model(),
             "allow_commands": self.commands_cb.get_active(),
             "computer_control": self.computer_cb.get_active(),
             "notch": self.notch_cb.get_active(),
@@ -1285,9 +1453,12 @@ class Wizard(Gtk.ApplicationWindow):
                     GLib.idle_add(mark, step, "skip")
 
                 step = "ollama"
-                GLib.idle_add(mark, step, "run")
-                self.pull_model(cfg, progress(step))
-                GLib.idle_add(mark, step, "ok")
+                if cfg.get("ai_provider") == "claude_code":
+                    GLib.idle_add(mark, step, "skip")   # com o Claude Code, o Ollama é opcional
+                else:
+                    GLib.idle_add(mark, step, "run")
+                    self.pull_model(cfg, progress(step))
+                    GLib.idle_add(mark, step, "ok")
 
                 step = "files"
                 GLib.idle_add(mark, step, "run")

@@ -57,6 +57,9 @@ name, multilingual, runs on your own machine with Ollama, Whisper and Supertonic
   quando estiver livre. Nos pacotes .deb/.rpm a instalação pede a senha pelo diálogo do sistema.
   Pode ser desligada nas opções do instalador.
 - **Instalador no seu idioma**: a interface da configuração muda junto com o idioma escolhido para a IA.
+- **Claude Code como cérebro (experimental, desligado por padrão)**: em vez do Ollama, o Notchly pode
+  usar o [Claude Code](https://code.claude.com/docs) que você instalou, com a sua conta Claude. Veja
+  [abaixo](#claude-code-experimental).
 - **Processamento local**: reconhecimento (whisper.cpp), IA (Ollama) e síntese de voz
   rodam na sua máquina. A pesquisa web e o download inicial dos modelos usam a internet;
   depois de baixados, os modelos de voz funcionam offline.
@@ -96,6 +99,31 @@ Arquivos do usuário:
 | configuração | `~/.config/notchly/config.json` |
 | modelos | `~/.local/share/notchly/models/` |
 | log | `~/.local/state/notchly/notchly.log` |
+
+## Claude Code (experimental)
+
+Na configuração, em **Inteligência artificial → Cérebro da IA**, escolha o Claude Code instalado. O
+Notchly então executa o `claude` oficial, sem modificações, em modo não interativo (`claude -p`),
+e fala a resposta enquanto ela chega.
+
+- **Conta**: o login é feito pelo próprio Claude Code (`claude auth login`, que o botão
+  "Entrar na conta" abre num terminal). O Notchly não lê, copia nem guarda tokens ou credenciais;
+  do `claude auth status` ele usa só "conectado", o tipo de login e o plano.
+- **Limites**: os pedidos contam nos limites da sua assinatura, junto com o seu uso do Claude Code.
+  As conversas ficam no histórico do Claude Code (pasta de projetos dele), como qualquer sessão.
+- **Nesta versão o Claude só conversa**: nenhuma ferramenta do Claude Code fica ativa. Abrir apps,
+  pesquisar, ler páginas e usar a área de trabalho continuam com o modelo local. Se o Claude Code
+  falhar (sem login, limite atingido), o Notchly avisa e responde com o Ollama
+  (`"claude_code_fallback": false` no `config.json` desliga isso).
+- **Isolamento**: roda numa pasta vazia do Notchly, com `--safe-mode` (sem hooks, plugins, MCP e
+  CLAUDE.md seus) e sem permissões para agir.
+- Opções no `config.json`: `ai_provider` (`ollama` ou `claude_code`), `claude_code_model`
+  (`sonnet`, `opus`, `haiku`…) e `claude_code_executable` (caminho do `claude`, se não estiver no PATH).
+
+Uso pessoal: você usando o seu Claude Code. Os termos da Anthropic tratam de forma específica produtos
+que executam o Claude Code para outras pessoas; quem redistribuir o Notchly com este recurso deve
+conferir a seção "Legal and compliance" da documentação do Claude Code. O Notchly não é feito nem
+endossado pela Anthropic.
 
 ## Requisitos
 
@@ -162,6 +190,7 @@ src/notchly/tts.py        síntese de voz (Supertonic/Piper) frase a frase
 src/notchly/textnorm.py   números, moedas, graus, horas e datas por extenso
 src/notchly/vdesk.py      área de trabalho da IA (Xephyr + XTEST, mouse e teclado próprios)
 src/notchly/web.py        leitura de páginas (HTTP e DevTools do navegador da IA)
+src/notchly/claude_code.py   Claude Code do usuário como cérebro opcional (CLI oficial)
 src/notchly/notch.py      notch animado (Python do sistema, GTK4)
 src/notchly/tray.py       ícone na bandeja (Python do sistema, Gio)
 src/notchly/setup_wizard.py  instalador e configurações (GTK4)

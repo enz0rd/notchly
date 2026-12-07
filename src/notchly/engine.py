@@ -369,6 +369,11 @@ class Assistant:
             log("Área de trabalho da IA desativada: instale o Xephyr "
                 "(Fedora: xorg-x11-server-Xephyr, Ubuntu/Debian: xserver-xephyr).")
         actions.TMP = self.tmp
+        self.claude = None
+        if cfg.get("ai_provider") == "claude_code":
+            from .claude_code import Session
+            self.claude = Session(cfg.get("claude_code_executable", ""), cfg.get("claude_code_model", ""), log)
+            log("Cérebro: Claude Code (conta do usuário, experimental).")
         actions.search_config = {"searxng_url": cfg.get("searxng_url", ""),
                                  "brave_api_key": cfg.get("brave_api_key", ""), "language": self.language}
         self.watch_paused = threading.Event()
@@ -738,7 +743,10 @@ class Assistant:
         self.task_watch = None
         self.current_speech = None
         try:
-            self._ask(user_text)
+            if getattr(self, "claude", None) is not None:
+                self._ask_claude(user_text)
+            else:
+                self._ask(user_text)
         finally:
             self.stop_task_watch()
             self.expected_language = None
@@ -776,9 +784,9 @@ class Assistant:
         self.current_speech = speech
         return speech
 
-    def _ask(self, user_text):
-        # Modelos pequenos tendem a responder no idioma da pergunta; o lembrete
-        # junto da mensagem mantém o idioma configurado.
+    def language_reminder(self, user_text):
+        """(idioma esperado, lembrete junto da mensagem). Modelos pequenos tendem a responder
+        no idioma da pergunta; o lembrete mantém o idioma configurado ou o pedido."""
         from . import textlang
 
         heard = SPOKEN.get(getattr(self, "heard_language", None))
@@ -802,6 +810,10 @@ class Assistant:
         else:
             reminder = (f"\n\n(Reply in {self.lang['prompt_name']}, unless the user asks for another "
                         "language.)")
+        return expected, reminder
+
+    def _ask(self, user_text):
+        expected, reminder = self.language_reminder(user_text)
         # A voz já começa no sotaque esperado; frase a frase ela confere e troca se precisar
         self.expected_language = LANGUAGES.get(expected, self.lang).get("whisper")
         messages = [{"role": "system", "content": self.system_prompt()}, *self.conversation,
@@ -900,6 +912,63 @@ class Assistant:
         if current:
             self.reply_language = textlang.detect(answer, current)
         self.task_steps = []   # já guardado; não repetir se a fala final for interrompida
+        log(f"{self.name}: {answer}")
+
+    def claude_system_prompt(self):
+        """Prompt do modo Claude Code: só conversa nesta fase, sem ferramentas."""
+        return (
+            f"You are {self.name}, a personal voice assistant on the user's Linux computer. Your replies are "
+            "spoken aloud by a speech synthesizer.\n"
+            f"Reply in {self.lang['prompt_name']} by default. If the user talks to you in another language, or "
+            "asks you to speak another language, reply in that language instead "
+            f"({', '.join(l['prompt_name'] for l in LANGUAGES.values())} are supported) and keep using it until "
+            "they ask otherwise.\n"
+            "Be natural, warm and concise: this is a spoken conversation, so keep answers short (a few "
+            "sentences) unless the user asks for detail, and never use markdown, lists, tables, code blocks "
+            "or emojis. Write numbers, dates and times the way they are normally read.\n"
+            "In this mode you have no tools: you cannot open apps or websites, search the internet, read or "
+            "write files, run commands or see the screen. If the user asks for any of that, say in one short "
+            "sentence that actions on the computer and web searches work in the local model mode, which they "
+            "can choose in the settings. Never claim you did something on the computer.\n"
+            "Your knowledge has a cutoff date; for news, prices or anything that changes, say you cannot check "
+            "it right now instead of guessing.\n"
+            f"Current date and time: {datetime.now():%Y-%m-%d %H:%M}."
+        )
+
+    def _ask_claude(self, user_text):
+        """Pedido respondido pelo Claude Code (conta do usuário), falado em streaming."""
+        from . import claude_code, textlang
+
+        expected, reminder = self.language_reminder(user_text)
+        self.expected_language = LANGUAGES.get(expected, self.lang).get("whisper")
+        self.notch.state("thinking", self.text["thinking"])
+        speech = self.new_speech()
+        try:
+            answer = self.claude.ask(user_text + reminder, self.claude_system_prompt(), on_text=speech.add)
+        except claude_code.Cancelled:
+            speech.cancel()
+            return
+        except (claude_code.ClaudeCodeError, OSError) as error:
+            speech.cancel()
+            kind = getattr(error, "kind", "error")
+            log(f"Claude Code: {error}")
+            self.speak(self.text.get(f"claude_{kind}", self.text["llm_error"]))
+            if self.cfg.get("claude_code_fallback", True) and not self.interrupted:
+                log("Respondendo com o modelo local (Ollama).")
+                self._ask(user_text)
+            return
+        if self.interrupted:
+            speech.cancel()
+            return
+        if answer and not speech.text.strip():
+            speech.add(answer)
+        speech.finish()
+        if not answer:
+            return
+        self.remember(user_text, answer, [])
+        current = getattr(self, "reply_language", None) or self.lang.get("whisper")
+        if current:
+            self.reply_language = textlang.detect(answer, current)
         log(f"{self.name}: {answer}")
 
     def remember(self, user_text, answer, steps):
@@ -1031,6 +1100,8 @@ class Assistant:
             self.tray.stop()
             if actions.desktop is not None:
                 actions.desktop.stop()
+            if self.claude is not None:
+                self.claude.cancel()
             shutil.rmtree(self.tmp, ignore_errors=True)
 
 

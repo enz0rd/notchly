@@ -34,6 +34,10 @@ DEFAULTS = {
     "computer_control": True,            # área de trabalho própria da IA (Xephyr)
     "auto_update": True,                 # baixa e instala versões novas do GitHub
     "listen_any_language": True,         # entende fala nos 6 idiomas (+~1 s por pedido na CPU)
+    "ai_provider": "ollama",             # ou "claude_code" (experimental: Claude Code do usuário)
+    "claude_code_model": "sonnet",       # apelido de modelo aceito pelo Claude Code
+    "claude_code_executable": "",        # vazio = procura o `claude` instalado
+    "claude_code_fallback": True,        # se o Claude Code falhar, responde com o Ollama
     "searxng_url": "",                   # pesquisa: instância SearXNG com format=json (opcional)
     "brave_api_key": "",                 # pesquisa: chave da API do Brave Search (opcional)
     "notch": True,
