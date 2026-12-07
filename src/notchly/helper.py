@@ -4,10 +4,8 @@ Tarefas do instalador que precisam das bibliotecas embutidas
 Saída sempre em JSON numa linha.
 """
 
-import io
 import json
 import sys
-import wave
 
 from . import config
 
@@ -18,21 +16,14 @@ def check_words(model_dir, phrase):
 
 
 def preview_voice(voice_id, text, language=None):
-    from . import audio
+    import threading
 
-    import numpy as np
-    from piper_tts import PiperVoice
+    from . import audio, tts
 
-    onnx, onnx_json = config.voice_paths(voice_id)
-    voice = PiperVoice.load(str(onnx), config_path=str(onnx_json), use_cuda=False)
-    buffer = io.BytesIO()
-    with wave.open(buffer, "wb") as w:
-        voice.synthesize_wav(text, w)
-    buffer.seek(0)
-    with wave.open(buffer) as w:
-        rate = w.getframerate()
-        samples = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
-    audio.play(samples.astype(np.float32) / 32768.0, rate)
+    voice = tts.load(voice_id, language or "pt-BR")
+    stop = threading.Event()
+    audio.play_stream(tts.stream(voice, text, stop), voice.sample_rate)
+    stop.set()
     return {"ok": True}
 
 

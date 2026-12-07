@@ -1,11 +1,11 @@
 """
 Motor do assistente: frase de ativação -> escuta até você terminar de falar
--> Whisper -> Ollama (com ferramentas) -> voz Piper. Mostra o notch no topo.
+-> Whisper -> Ollama (com ferramentas) -> voz (Supertonic/Piper). Mostra o notch no topo.
 """
 
+import contextlib
 import fcntl
 import base64
-import io
 import json
 import os
 import re
@@ -42,6 +42,7 @@ PRE_ROLL_SECONDS = 0.3
 MAX_RECORD_SECONDS = 30
 START_TIMEOUT = 8
 MAX_TOOL_ROUNDS = 4
+COMPUTER_TOOL_ROUNDS = 15   # tarefas na tela precisam de vários passos (ver, clicar, conferir)
 WAKE_COOLDOWN = 2.0
 
 
@@ -201,6 +202,14 @@ class TrayClient:
         self.proc = None
 
 
+def drop_old_images(messages):
+    """Mantém só a captura de tela mais recente no contexto (cada uma ocupa ~2 mil tokens)."""
+    for message in messages:
+        if message.get("images"):
+            del message["images"]
+            message["content"] = str(message.get("content", "")) + " (Older screenshot removed.)"
+
+
 def whisper_env():
     """Prefere a libstdc++ do sistema; usa a cópia embutida (compat/) só se a
     do sistema for antiga demais para o whisper-cli."""
@@ -219,6 +228,59 @@ def whisper_env():
 # ASSISTENTE
 # ==========================================
 
+class Speech:
+    """Fala a resposta enquanto o modelo ainda está escrevendo.
+
+    A voz começa na primeira frase completa; as seguintes entram na fila conforme
+    chegam. finish() espera a fala terminar (ou ser interrompida).
+    """
+
+    def __init__(self, assistant, interruptible=True):
+        from . import tts
+
+        self.assistant = assistant
+        self.interruptible = interruptible
+        self.feed = tts.SentenceFeed()
+        self.stop = threading.Event()
+        self.thread = None
+
+    @property
+    def text(self):
+        return self.feed.text
+
+    @property
+    def stopped(self):
+        return self.stop.is_set() and self.thread is not None
+
+    def add(self, delta):
+        """Recebe um pedaço do texto. Devolve False se a fala foi interrompida."""
+        if self.stopped:
+            return False
+        self.feed.add(delta)
+        if self.thread is None and self.feed.ready:
+            self._start()
+        return True
+
+    def _start(self):
+        self.thread = threading.Thread(
+            target=self.assistant.play_speech,
+            args=(self.feed, self.interruptible, self.stop), daemon=True)
+        self.thread.start()
+
+    def finish(self):
+        self.feed.close()
+        if self.thread is None and self.feed.ready:
+            self._start()
+        if self.thread is not None:
+            self.thread.join()
+
+    def cancel(self):
+        self.stop.set()
+        self.feed.close()
+        if self.thread is not None:
+            self.thread.join(timeout=2)
+
+
 class Assistant:
 
     def __init__(self, cfg):
@@ -236,8 +298,17 @@ class Assistant:
         actions.strings = self.text
         actions.confirm = self.confirm_by_voice
         actions.ask_directory = self.prompt_by_voice
-        actions.cursor = self.notch.cursor
         actions.allow_commands = bool(cfg.get("allow_commands", True))
+        actions.allow_computer = bool(cfg.get("computer_control", True))
+        actions.desktop = None
+        if actions.allow_computer and shutil.which("Xephyr"):
+            from .vdesk import VirtualDesktopClient
+            actions.desktop = VirtualDesktopClient()   # só abre a janela na primeira tarefa
+        elif actions.allow_computer:
+            log("Área de trabalho da IA desativada: instale o Xephyr "
+                "(Fedora: xorg-x11-server-Xephyr, Ubuntu/Debian: xserver-xephyr).")
+        actions.TMP = self.tmp
+        self.watch_paused = threading.Event()
 
     # ---------- carregamento ----------
 
@@ -257,11 +328,12 @@ class Assistant:
 
         self.vad = VAD(n_threads=1)
 
-        from piper_tts import PiperVoice
+        from . import tts
 
-        onnx, onnx_json = config.voice_paths(self.cfg["voice"])
-        log(f"Voz: {onnx.name}")
-        self.voice = PiperVoice.load(str(onnx), config_path=str(onnx_json), use_cuda=False)
+        self.voice = tts.load(self.cfg["voice"], self.language)
+        if self.voice.id != self.cfg["voice"]:
+            log(f"Voz {self.cfg['voice']} não está baixada; usando {self.voice.id}.")
+        log(f"Voz: {self.voice.id}")
 
         self.whisper_model = config.whisper_path(WHISPER_MODELS[self.cfg["whisper_model"]]["file"])
         for path in (WHISPER_BIN, self.whisper_model):
@@ -356,62 +428,84 @@ class Assistant:
                 return
 
     def speak(self, text, interruptible=False):
-        text = re.sub(r"```.*?```", " ", text or "", flags=re.S)
-        text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
-        text = re.sub(r"https?://\S+", "", text)
-        text = re.sub(r"[*_#`>|]+", "", text)
-        text = re.sub(r"\s+", " ", text).strip()
-        if not text:
-            return
+        from . import tts
+
+        text = tts.clean_for_speech(text)
+        if text:
+            self.play_speech(text, interruptible)
+
+    def play_speech(self, source, interruptible=False, stop=None):
+        """Fala um texto pronto ou frases que ainda estão chegando (SentenceFeed)."""
+        from . import tts
+
+        stop = stop or threading.Event()
+        watcher = None
         try:
-            buffer = io.BytesIO()
-            with wave.open(buffer, "wb") as w:
-                self.voice.synthesize_wav(text, w)
-            buffer.seek(0)
-            with wave.open(buffer) as w:
-                rate = w.getframerate()
-                samples = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
-                if w.getnchannels() > 1:
-                    samples = samples.reshape(-1, w.getnchannels()).mean(axis=1)
-            samples = samples.astype(np.float32) / 32768.0
-
-            window = max(1, rate // 30)
-            frames = len(samples) // window
-            envelope = np.sqrt(np.mean(samples[:frames * window].reshape(frames, window) ** 2, axis=1)) \
-                if frames else np.zeros(0)
-            stop = threading.Event()
-
-            def feed():
-                start = time.monotonic()
-                for i, value in enumerate(envelope):
-                    if stop.is_set():
-                        return
-                    delay = start + i / 30 - time.monotonic()
-                    if delay > 0:
-                        time.sleep(delay)
-                    self.notch.level(value)
-
             self.notch.state("speaking", self.text["speaking"])
-            feeder = threading.Thread(target=feed, daemon=True)
-            feeder.start()
-            watcher = None
             if interruptible:
                 self.mic.clear()
                 self.detector.reset()
                 watcher = threading.Thread(target=self._watch_wake_during_speech,
                                            args=(stop,), daemon=True)
                 watcher.start()
-            try:
-                audio.play(samples, rate, stop_event=stop if interruptible else None)
-            finally:
-                stop.set()
-                feeder.join(timeout=1)
-                if watcher is not None:
-                    watcher.join(timeout=1)
+            if isinstance(source, tts.SentenceFeed):
+                source = source.sentences(stop)
+            chunks = tts.stream(self.voice, source, stop,
+                                on_error=lambda error: log(f"Erro na síntese de voz: {error}"))
+            audio.play_stream(chunks, self.voice.sample_rate, stop_event=stop,
+                              on_chunk=self.notch.level)
         except Exception as error:
             log(f"Erro na síntese de voz: {error}")
+        finally:
+            stop.set()
+            self.notch.level(0.0)
+            if watcher is not None:
+                watcher.join(timeout=1)
 
     def confirm_by_voice(self, question):
+        with self.mic_for_question():
+            return self._confirm_by_voice(question)
+
+    def prompt_by_voice(self, question):
+        with self.mic_for_question():
+            return self._prompt_by_voice(question)
+
+    @contextlib.contextmanager
+    def mic_for_question(self):
+        """Pausa o detector de ativação das tarefas na tela enquanto ouvimos a resposta."""
+        paused = getattr(self, "watch_paused", None)
+        if paused is not None:
+            paused.set()
+            time.sleep(0.15)
+        try:
+            yield
+        finally:
+            if paused is not None:
+                self.mic.clear()
+                self.detector.reset()
+                paused.clear()
+
+    def _watch_wake_during_task(self, done):
+        """Durante tarefas na tela, chamar o assistente de novo cancela a tarefa."""
+        self.mic.clear()
+        self.detector.reset()
+        while not done.is_set():
+            if self.watch_paused.is_set():
+                time.sleep(0.05)
+                continue
+            try:
+                frame = self.mic.get(timeout=0.1)
+            except RuntimeError:
+                return
+            if frame is not None and not self.watch_paused.is_set() and self.detector.feed(frame):
+                log("Ativação durante a tarefa: cancelando.")
+                self.interrupted = True
+                speech = getattr(self, "current_speech", None)
+                if speech is not None:
+                    speech.stop.set()
+                return
+
+    def _confirm_by_voice(self, question):
         log("Confirmação:", question)
         self.speak(question)
         self.mic.clear()
@@ -424,7 +518,7 @@ class Assistant:
             return False
         return bool(words & set(self.text["yes"]))
 
-    def prompt_by_voice(self, question):
+    def _prompt_by_voice(self, question):
         self.speak(question)
         self.mic.clear()
         self.detector.reset()
@@ -450,7 +544,18 @@ class Assistant:
             "Ask before choosing a location if the user did not provide one, and open the code editor only when asked.\n"
             "Never use run_command to create or edit project code or to launch applications; use the dedicated tools instead.\n"
             "For current facts, news, weather or prices, call web_search and answer from its results.\n"
-            "For questions about visible UI or deciding what is currently on screen, call take_screenshot and inspect its attached image before answering.\n"
+            + (
+                "You have your own virtual desktop (the computer tool): a separate screen with your own mouse, "
+                "keyboard and cursor, shown to the user in a window, so they keep working meanwhile. Use it for "
+                "tasks you must carry out inside apps or web pages: navigating sites, filling forms, comparing "
+                "things, using an app. Work step by step: open the app or site there, act, check each new "
+                "screenshot, continue until it is done, then tell the user the result. When the user only wants "
+                "something opened for themselves, use open_app or open_url instead (those open on their screen). "
+                "Before anything irreversible (sending a message, buying, deleting, submitting a form) stop and "
+                "ask the user to confirm in your reply instead of doing it.\n"
+                if actions.allow_computer and actions.desktop is not None else ""
+            )
+            + "To see what is on the user's own screen, call take_screenshot and inspect its attached image.\n" +
             "If the user asks to show or search in a named browser, call web_search with open_browser=true and pass that browser name.\n"
             "For a specific page, channel, video or item, search first, then open only the exact URL from a search result. "
             "Never invent or guess a URL or page path. A request to open a site's homepage may use open_url directly.\n"
@@ -459,21 +564,53 @@ class Assistant:
             f"Current date and time: {datetime.now():%Y-%m-%d %H:%M}."
         )
 
-    def chat(self, messages, enable_tools=True):
+    def chat(self, messages, enable_tools=True, on_text=None):
+        """Uma rodada com o Ollama. Com on_text, recebe o texto em streaming.
+
+        on_text(pedaço) é chamado a cada trecho; se devolver False a leitura para
+        (a fala foi interrompida). Devolve a mensagem completa, com tool_calls.
+        """
         payload = {
             "model": self.cfg["ollama_model"], "messages": messages,
             "tools": actions.tools() if enable_tools else [],
-            "stream": False, "think": False, "keep_alive": "15m",
+            "stream": on_text is not None, "think": False, "keep_alive": "15m",
             "options": {"num_ctx": 8192, "temperature": 0.4},
         }
         request = Request(self.cfg["ollama_url"].rstrip("/") + "/api/chat",
                           data=json.dumps(payload).encode("utf-8"),
                           headers={"Content-Type": "application/json"}, method="POST")
+        started = time.monotonic()
         with urlopen(request, timeout=180) as response:
-            result = json.loads(response.read().decode("utf-8"))
-        took = result.get("total_duration", 0) / 1e9
-        log(f"Ollama respondeu em {took:.1f}s")
-        return result.get("message", {})
+            if on_text is None:
+                result = json.loads(response.read().decode("utf-8"))
+                log(f"Ollama respondeu em {result.get('total_duration', 0) / 1e9:.1f}s")
+                return result.get("message", {})
+
+            content, calls, first = [], [], None
+            for line in response:
+                if not line.strip():
+                    continue
+                chunk = json.loads(line.decode("utf-8"))
+                if chunk.get("error"):
+                    raise ValueError(chunk["error"])
+                message = chunk.get("message") or {}
+                calls.extend(message.get("tool_calls") or [])
+                delta = message.get("content") or ""
+                if delta:
+                    if first is None:
+                        first = time.monotonic() - started
+                    content.append(delta)
+                    if on_text(delta) is False:
+                        log("Resposta interrompida durante o streaming.")
+                        break
+                if chunk.get("done"):
+                    break
+        took = time.monotonic() - started
+        log(f"Ollama respondeu em {took:.1f}s" + (f" (primeiro trecho em {first:.1f}s)" if first else ""))
+        result = {"role": "assistant", "content": "".join(content)}
+        if calls:
+            result["tool_calls"] = calls
+        return result
 
     def tool_result_message(self, name, output):
         if isinstance(output, dict):
@@ -481,7 +618,7 @@ class Assistant:
         else:
             content = str(output)
         message = {"role": "tool", "tool_name": name, "content": content}
-        if name == "take_screenshot" and isinstance(output, dict):
+        if isinstance(output, dict):
             image_path = output.get("image_path")
             if image_path:
                 try:
@@ -493,46 +630,110 @@ class Assistant:
         return message
 
     def ask(self, user_text):
+        actions.reset_task()
+        self.task_watch = None
+        self.current_speech = None
+        try:
+            self._ask(user_text)
+        finally:
+            self.stop_task_watch()
+
+    def run_computer_action(self, arguments):
+        """Ação na área da IA. Daqui até o fim do pedido, a frase de ativação cancela a tarefa."""
+        self.start_task_watch()
+        return actions.call("computer", arguments)
+
+    def start_task_watch(self):
+        if getattr(self, "task_watch", None) is not None:
+            return
+        done = threading.Event()
+        thread = threading.Thread(target=self._watch_wake_during_task, args=(done,), daemon=True)
+        self.task_watch = (done, thread)
+        thread.start()
+
+    def stop_task_watch(self):
+        watch = getattr(self, "task_watch", None)
+        self.task_watch = None
+        if watch is not None:
+            watch[0].set()
+            watch[1].join(timeout=1)
+
+    def new_speech(self):
+        # Com o detector da tarefa ativo, a fala não abre um segundo leitor do microfone
+        speech = Speech(self, interruptible=getattr(self, "task_watch", None) is None)
+        self.current_speech = speech
+        return speech
+
+    def _ask(self, user_text):
         # Modelos pequenos tendem a responder no idioma da pergunta; o lembrete
         # junto da mensagem mantém o idioma configurado.
         reminder = f"\n\n(Reply in {self.lang['prompt_name']}.)"
         messages = [{"role": "system", "content": self.system_prompt()}, *self.conversation,
                     {"role": "user", "content": user_text + reminder}]
         self.notch.state("thinking", self.text["thinking"])
+        speech = None
+        used_computer = False
         try:
             answer = ""
-            for _ in range(MAX_TOOL_ROUNDS):
-                message = self.chat(messages)
+            rounds = 0
+            while True:
+                limit = COMPUTER_TOOL_ROUNDS if used_computer else MAX_TOOL_ROUNDS
+                if rounds >= limit:
+                    speech = self.new_speech()
+                    message = self.chat(messages, enable_tools=False, on_text=speech.add)
+                    answer = (message.get("content") or "").strip() or self.text["tool_limit"]
+                    break
+                rounds += 1
+                speech = self.new_speech()
+                message = self.chat(messages, on_text=speech.add)
+                if self.interrupted:
+                    speech.cancel()
+                    return
                 calls = message.get("tool_calls") or []
                 if not calls:
                     answer = (message.get("content") or "").strip()
                     break
+                # Algum comentário antes da ação ("vou abrir...") termina de ser falado antes de agir
+                speech.finish()
+                if self.interrupted:
+                    return
+                speech = None
                 messages.append(message)
                 for call in calls:
                     function = call.get("function", {})
                     name, arguments = function.get("name", ""), function.get("arguments", {})
                     log(f"Ação: {name} {json.dumps(arguments, ensure_ascii=False)}")
                     self.notch.state("thinking", self.text["actions"].get(name, self.text["thinking"]))
-                    output = actions.call(name, arguments)
+                    if name == "computer":
+                        used_computer = True
+                        output = self.run_computer_action(arguments)
+                    else:
+                        output = actions.call(name, arguments)
                     output_text = output.get("message", "") if isinstance(output, dict) else str(output)
                     log(f"Resultado: {output_text[:300]}")
                     self.notch.state("thinking", self.text["thinking"])
-                    messages.append(self.tool_result_message(name, output))
-            else:
-                message = self.chat(messages, enable_tools=False)
-                answer = (message.get("content") or self.text["tool_limit"]).strip()
+                    result = self.tool_result_message(name, output)
+                    if result.get("images"):
+                        drop_old_images(messages)
+                    messages.append(result)
+                    if self.interrupted:
+                        return
         except (HTTPError, URLError, TimeoutError, OSError, ValueError) as error:
             log(f"Erro no Ollama: {error}")
+            if speech is not None:
+                speech.cancel()
             self.speak(self.text["llm_error"])
             return
 
+        if answer and not speech.text.strip():
+            speech.add(answer)  # resposta que não veio em streaming (ex.: texto padrão)
+        speech.finish()
         if not answer:
             return
         self.conversation = (self.conversation + [
             {"role": "user", "content": user_text},
             {"role": "assistant", "content": answer}])[-8:]
         log(f"{self.name}: {answer}")
-        self.speak(answer, interruptible=True)
 
     # ---------- laço principal ----------
 
@@ -622,6 +823,8 @@ class Assistant:
             self.mic.stop()
             self.notch.stop()
             self.tray.stop()
+            if actions.desktop is not None:
+                actions.desktop.stop()
             shutil.rmtree(self.tmp, ignore_errors=True)
 
 

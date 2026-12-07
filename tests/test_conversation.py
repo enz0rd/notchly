@@ -1,6 +1,10 @@
 import base64
+import io
+import json
 import sys
 import tempfile
+import os
+import subprocess
 import threading
 import unittest
 from pathlib import Path
@@ -11,8 +15,21 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from notchly import actions, audio, config, helper
+from notchly import actions, audio, config, helper, textnorm, tts
+from notchly.catalog import LANGUAGES
 from notchly.engine import Assistant, MAX_TOOL_ROUNDS, NotchClient
+
+
+def capture_speech(assistant):
+    """Troca a fala por uma lista com cada texto que seria falado."""
+    spoken = []
+
+    def play(source, interruptible=False, stop=None):
+        stop = stop or threading.Event()
+        spoken.append(" ".join(source.sentences(stop)) if hasattr(source, "sentences") else source)
+
+    assistant.play_speech = play
+    return spoken
 
 
 class FakeStdin:
@@ -48,27 +65,22 @@ class FakeProcess:
 
 
 class ConversationTests(unittest.TestCase):
-    def test_open_app_emits_cursor_activity_for_code_editor(self):
+    def test_open_app_does_not_fake_cursor_activity(self):
         app = {"name": "Visual Studio Code", "path": "/usr/share/code/code.desktop", "id": "code"}
         with patch.object(actions, "find_app", return_value=app), \
              patch.object(actions, "have", return_value=True), \
-             patch.object(actions, "launch"), \
-             patch.object(actions, "cursor") as cursor:
+             patch.object(actions, "launch"):
             result = actions.open_app("code")
 
         self.assertIn("Opened Visual Studio Code", result)
-        self.assertEqual([call.args for call in cursor.call_args_list], [
-            (0.72, 0.14, "move"), (0.72, 0.14, "click"), (0.72, 0.14, "hide"),
-        ])
 
-    def test_confirmed_terminal_command_emits_visual_typing(self):
+    def test_confirmed_terminal_command_runs_without_fake_cursor(self):
         actions.confirm = lambda _question: True
         actions.strings = {"confirm_run": "Run {command}?"}
         actions.allow_commands = True
         completed = SimpleNamespace(returncode=0, stdout="", stderr="")
         try:
-            with patch.object(actions.subprocess, "run", return_value=completed), \
-                 patch.object(actions, "cursor") as cursor:
+            with patch.object(actions.subprocess, "run", return_value=completed):
                 result = actions.run_command("printf test", "test")
         finally:
             actions.confirm = None
@@ -76,8 +88,6 @@ class ConversationTests(unittest.TestCase):
             actions.allow_commands = True
 
         self.assertIn("Exit code 0", result)
-        self.assertEqual([call.args[2] for call in cursor.call_args_list],
-                         ["move", "click", "type", "hide"])
 
     def test_screenshot_tool_result_attaches_image_for_ollama_vision(self):
         assistant = object.__new__(Assistant)
@@ -107,11 +117,38 @@ class ConversationTests(unittest.TestCase):
         stop = threading.Event()
         stop.set()
         with patch.object(audio.shutil, "which", return_value="pw-play"), \
-             patch.object(audio.subprocess, "Popen", return_value=process):
+             patch.object(audio.subprocess, "Popen", return_value=process) as popen:
             completed = audio.play(np.ones(1600, dtype=np.float32), 16000, stop_event=stop)
         self.assertFalse(completed)
-        self.assertTrue(process.terminated)
+        popen.assert_not_called()
         self.assertEqual(process.stdin.writes, [])
+
+    def test_audio_stream_stops_mid_answer(self):
+        process = FakeProcess()
+        stop = threading.Event()
+
+        def chunks():
+            yield np.ones(1600, dtype=np.float32)
+            stop.set()
+            yield np.ones(1600, dtype=np.float32)
+
+        with patch.object(audio.shutil, "which", return_value="pw-play"), \
+             patch.object(audio.subprocess, "Popen", return_value=process) as popen:
+            completed = audio.play_stream(chunks(), 16000, stop_event=stop)
+        self.assertFalse(completed)
+        popen.assert_called_once()
+        self.assertTrue(process.terminated)
+        self.assertEqual(len(process.stdin.writes), 2)
+
+    def test_audio_stream_uses_one_player_for_all_sentences(self):
+        process = FakeProcess()
+        with patch.object(audio.shutil, "which", return_value="pw-play"), \
+             patch.object(audio.subprocess, "Popen", return_value=process) as popen:
+            completed = audio.play_stream(
+                [np.zeros(800, dtype=np.float32), np.ones(800, dtype=np.float32)], 16000)
+        self.assertTrue(completed)
+        popen.assert_called_once()
+        self.assertEqual(len(process.stdin.writes), 2)
 
     def test_wake_during_speech_sets_interruption(self):
         assistant = object.__new__(Assistant)
@@ -160,7 +197,8 @@ class ConversationTests(unittest.TestCase):
         assistant.text = {"thinking": "thinking", "actions": {}, "llm_error": "error",
                   "tool_limit": "Tente reformular."}
         assistant.notch = Mock()
-        assistant.speak = Mock()
+        assistant.interrupted = False
+        spoken = capture_speech(assistant)
         tool_message = {"tool_calls": [{"function": {"name": "test_tool", "arguments": {}}}]}
         assistant.chat = Mock(side_effect=[tool_message] * MAX_TOOL_ROUNDS +
                               [{"content": "Concluído."}])
@@ -170,7 +208,7 @@ class ConversationTests(unittest.TestCase):
 
         self.assertEqual(assistant.chat.call_count, MAX_TOOL_ROUNDS + 1)
         self.assertFalse(assistant.chat.call_args.kwargs["enable_tools"])
-        assistant.speak.assert_called_once_with("Concluído.", interruptible=True)
+        self.assertEqual(spoken, ["Concluído."])
 
     def test_tool_limit_speaks_fallback_when_final_answer_is_empty(self):
         assistant = object.__new__(Assistant)
@@ -181,14 +219,116 @@ class ConversationTests(unittest.TestCase):
         assistant.text = {"thinking": "thinking", "actions": {}, "llm_error": "error",
                           "tool_limit": "Tente reformular."}
         assistant.notch = Mock()
-        assistant.speak = Mock()
+        assistant.interrupted = False
+        spoken = capture_speech(assistant)
         tool_message = {"tool_calls": [{"function": {"name": "test_tool", "arguments": {}}}]}
         assistant.chat = Mock(side_effect=[tool_message] * MAX_TOOL_ROUNDS + [{"content": ""}])
 
         with patch.object(actions, "call", return_value="ok"):
             assistant.ask("pesquise isso")
 
-        assistant.speak.assert_called_once_with("Tente reformular.", interruptible=True)
+        self.assertEqual(spoken, ["Tente reformular."])
+
+    def make_streaming_assistant(self):
+        assistant = object.__new__(Assistant)
+        assistant.cfg = {"ollama_model": "test", "ollama_url": "http://localhost"}
+        assistant.lang = {"prompt_name": "Portuguese"}
+        assistant.name = "Test"
+        assistant.conversation = []
+        assistant.interrupted = False
+        assistant.text = {"thinking": "thinking", "actions": {}, "llm_error": "error",
+                          "tool_limit": "Tente reformular."}
+        assistant.notch = Mock()
+        return assistant
+
+    def test_answer_is_spoken_while_ollama_streams(self):
+        assistant = self.make_streaming_assistant()
+        started = threading.Event()
+        spoken = []
+
+        def play(source, interruptible=False, stop=None):
+            started.set()
+            spoken.extend(source.sentences(stop))
+
+        assistant.play_speech = play
+        lines = [
+            {"message": {"content": "Claro, já abri o navegador "}},
+            {"message": {"content": "para você agora mesmo. "}},
+            {"message": {"content": "Quer mais alguma coisa?"}},
+            {"message": {"content": ""}, "done": True},
+        ]
+        seen_before_end = []
+
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def __iter__(self):
+                for i, line in enumerate(lines):
+                    if i == len(lines) - 1:
+                        started.wait(1)
+                        seen_before_end.append(started.is_set())
+                    yield (json.dumps(line) + "\n").encode()
+
+        with patch("notchly.engine.urlopen", return_value=Response()):
+            assistant.ask("abre o navegador")
+
+        self.assertEqual(seen_before_end, [True])
+        self.assertEqual(spoken, ["Claro, já abri o navegador para você agora mesmo.",
+                                  "Quer mais alguma coisa?"])
+        self.assertEqual(assistant.conversation[-1]["content"],
+                         "Claro, já abri o navegador para você agora mesmo. Quer mais alguma coisa?")
+
+    def test_streamed_tool_calls_are_executed(self):
+        assistant = self.make_streaming_assistant()
+        spoken = capture_speech(assistant)
+        rounds = [
+            [{"message": {"content": "", "tool_calls": [
+                {"function": {"name": "test_tool", "arguments": {"x": 1}}}]}, "done": True}],
+            [{"message": {"content": "Pronto, feito."}, "done": True}],
+        ]
+
+        def fake_urlopen(request, timeout=None):
+            body = json.loads(request.data)
+            self.assertTrue(body["stream"])
+            return io.BytesIO(b"".join((json.dumps(line) + "\n").encode() for line in rounds.pop(0)))
+
+        with patch("notchly.engine.urlopen", side_effect=fake_urlopen), \
+             patch.object(actions, "call", return_value="ok") as call:
+            assistant.ask("faça algo")
+
+        call.assert_called_once_with("test_tool", {"x": 1})
+        self.assertEqual(spoken, ["Pronto, feito."])
+
+    def test_sentence_feed_skips_code_and_markdown(self):
+        feed = tts.SentenceFeed()
+        for piece in ["Aqui está **o código** pedido. ", "```python\nprint('oi')\n", "```\n",
+                      "Salvei em [main.py](https://x.y/main.py) agora."]:
+            feed.add(piece)
+        feed.close()
+        self.assertEqual(list(feed.sentences(threading.Event())),
+                         ["Aqui está o código pedido.", "Salvei em main.py agora."])
+
+    def test_numbers_are_spelled_out_per_language(self):
+        cases = {
+            "pt": ("Custa R$ 49,90, 75% off, 28 °C às 14:30 de 07/12.",
+                   "Custa quarenta e nove reais e noventa centavos, setenta e cinco por cento off, "
+                   "vinte e oito graus Celsius às catorze e trinta de sete de dezembro."),
+            "en": ("It costs $1,299.99 at 3:45 pm, 72°F.",
+                   "It costs one thousand two hundred and ninety-nine dollars, ninety-nine cents "
+                   "at three forty-five P M, seventy-two degrees Fahrenheit."),
+            "es": ("Cuesta 49,90 €.", "Cuesta cuarenta y nueve euros con noventa céntimos."),
+            "fr": ("Il fait -5 °C.", "Il fait moins cinq degrés Celsius."),
+            "de": ("Es ist 14:30 Uhr.", "Es ist vierzehn Uhr dreißig."),
+            "it": ("Sconto del 75%.", "Sconto del settantacinque per cento."),
+        }
+        for lang, (text, expected) in cases.items():
+            self.assertEqual(textnorm.normalize(text, lang), expected)
+        self.assertEqual(textnorm.normalize("o 1º dia, 21 horas, COVID-19", "pt"),
+                         "o primeiro dia, vinte e uma horas, COVID-19")
 
     def test_web_search_returns_the_exact_result_url(self):
         page = b'<a class="result__a" href="https://example.com/channel">Canal</a>'
@@ -202,13 +342,11 @@ class ConversationTests(unittest.TestCase):
 
         self.assertIn("https://example.com/channel", result)
 
-    def test_open_url_animates_cursor_while_opening_site(self):
-        with patch.object(actions, "cursor") as cursor, patch.object(actions, "launch") as launch:
+    def test_open_url_does_not_fake_cursor_activity(self):
+        with patch.object(actions, "launch") as launch:
             result = actions.open_url("https://example.com")
 
         self.assertIn("Opened example.com", result)
-        self.assertEqual([call.args[2] for call in cursor.call_args_list],
-                         ["move", "click", "type", "hide"])
         launch.assert_called_once_with(["xdg-open", "https://example.com"])
 
     def test_web_search_opens_query_in_requested_browser(self):
@@ -229,7 +367,7 @@ class ConversationTests(unittest.TestCase):
 
 
 class ProjectCreationTests(unittest.TestCase):
-    def test_config_migrates_qwen_voice_to_piper(self):
+    def test_config_migrates_qwen_voice_to_default_voice(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             config_file = root / "config.json"
@@ -238,25 +376,66 @@ class ProjectCreationTests(unittest.TestCase):
                  patch.object(config, "CONFIG_DIR", root):
                 loaded = config.load()
 
-            self.assertEqual(loaded["voice"], "pt_BR-faber-medium")
+            self.assertEqual(loaded["voice"], "supertonic-F1")
             self.assertNotIn("qwen3-voice-design", config_file.read_text())
 
     def test_piper_voice_preview_uses_the_legacy_backend(self):
         class FakePiperVoice:
+            config = SimpleNamespace(sample_rate=22050)
+
             def synthesize_wav(self, _text, writer):
                 writer.setnchannels(1)
                 writer.setsampwidth(2)
                 writer.setframerate(22050)
                 writer.writeframes(b"\0\0")
 
-        with patch.object(config, "voice_paths", return_value=(Path("voice.onnx"), Path("voice.json"))), \
+        with patch.object(config, "voice_ready", return_value=True), \
+             patch.object(config, "voice_paths", return_value=(Path("voice.onnx"), Path("voice.json"))), \
              patch.dict(sys.modules, {"piper_tts": SimpleNamespace(
                  PiperVoice=SimpleNamespace(load=Mock(return_value=FakePiperVoice())))}), \
-             patch.object(audio, "play") as play:
+             patch.object(audio, "play_stream") as play_stream:
+            play_stream.side_effect = lambda chunks, rate, **_: list(chunks)
             result = helper.preview_voice("pt_BR-faber-medium", "Teste", "pt-BR")
 
         self.assertEqual(result, {"ok": True})
-        play.assert_called_once()
+        play_stream.assert_called_once()
+        self.assertEqual(play_stream.call_args.args[1], 22050)
+
+    def test_voice_falls_back_to_a_downloaded_voice(self):
+        piper = SimpleNamespace(load=Mock(return_value=SimpleNamespace(
+            config=SimpleNamespace(sample_rate=22050))))
+        ready = lambda voice: voice["id"] == "pt_BR-cadu-medium"
+        with patch.object(config, "voice_ready", side_effect=ready), \
+             patch.dict(sys.modules, {"piper_tts": SimpleNamespace(PiperVoice=piper)}):
+            voice = tts.load("supertonic-F1", "pt-BR")
+        self.assertEqual(voice.id, "pt_BR-cadu-medium")
+
+    def test_supertonic_voices_cover_every_language(self):
+        for language in LANGUAGES.values():
+            engines = {voice["engine"] for voice in language["voices"]}
+            self.assertIn("supertonic", engines)
+            self.assertEqual(language["voices"][0]["id"], "supertonic-F1")
+
+    def test_sentences_are_split_for_streaming(self):
+        text = "Oi! Claro. Abri o navegador para você agora mesmo. Quer mais alguma coisa sobre isso?"
+        self.assertEqual(tts.split_sentences(text), [
+            "Oi! Claro. Abri o navegador para você agora mesmo.",
+            "Quer mais alguma coisa sobre isso?",
+        ])
+        long = "palavra, " * 80
+        self.assertTrue(all(len(part) <= tts.MAX_SENTENCE_CHARS + 1 for part in tts.split_sentences(long)))
+
+    def test_stream_synthesizes_sentences_in_order_with_gaps(self):
+        class FakeVoice:
+            sample_rate = 100
+
+            def synthesize(self, text):
+                return np.full(10, len(text), dtype=np.float32)
+
+        stop = threading.Event()
+        parts = list(tts.stream(FakeVoice(), "Primeira frase bem comprida aqui. Segunda frase também comprida.", stop))
+        self.assertEqual([len(p) for p in parts], [10, int(100 * tts.SENTENCE_GAP), 10])
+        self.assertEqual(parts[0][0], len("Primeira frase bem comprida aqui."))
 
     def test_audio_play_reports_chunk_levels(self):
         process = FakeProcess()
@@ -286,7 +465,7 @@ class ProjectCreationTests(unittest.TestCase):
                  patch.object(actions, "ask_directory", return_value=directory) as ask, \
                  patch.object(actions, "strings", {
                      "project_location": "Onde?", "confirm_project": "Criar {name} em {path}?",
-                 }), patch.object(actions, "cursor") as cursor:
+                 }):
                 result = actions.create_project("demo", [
                     {"path": "src/main.py", "content": "print('hello')\n"},
                     {"path": "README.md", "content": "# Demo\n"},
@@ -297,7 +476,6 @@ class ProjectCreationTests(unittest.TestCase):
             self.assertEqual((project / "README.md").read_text(), "# Demo\n")
             self.assertIn(str(project), result)
             ask.assert_called_once_with("Onde?")
-            self.assertEqual(cursor.call_args_list[-1].args, (0.72, 0.78, "hide"))
 
     def test_rejects_path_traversal_without_writing(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -346,7 +524,7 @@ class ProjectCreationTests(unittest.TestCase):
             with patch.object(actions, "confirm", return_value=True) as confirm, \
                  patch.object(actions, "strings", {
                      "confirm_edit": "Update {files} in {path}?",
-                 }), patch.object(actions, "cursor") as cursor:
+                 }):
                 result = actions.edit_project_files(str(project), [
                     {"path": "main.py", "content": "print('new')\n"},
                 ])
@@ -354,8 +532,248 @@ class ProjectCreationTests(unittest.TestCase):
             self.assertEqual(source.read_text(), "print('new')\n")
             self.assertIn("Updated project files in", result)
             confirm.assert_called_once()
-            self.assertEqual(cursor.call_args_list[-1].args, (0.72, 0.78, "hide"))
 
 
 if __name__ == "__main__":
     unittest.main()
+
+class FakeDesktop:
+    """Imita vdesk.VirtualDesktop registrando as chamadas."""
+
+    def __init__(self):
+        self.calls = []
+        self.frame = b"png"   # conteúdo da "tela"; mude para simular que algo aconteceu
+
+    def screenshot(self, path):
+        self.calls.append(("screenshot", ()))
+        Path(path).write_bytes(self.frame)
+        return 1600, 900
+
+    def __getattr__(self, name):
+        if name in ("move", "click", "drag", "scroll", "type", "key", "launch"):
+            return lambda *args: self.calls.append((name, args))
+        raise AttributeError(name)
+
+
+class VirtualDesktopClientTests(unittest.TestCase):
+    def test_closed_window_is_an_error_not_a_crash(self):
+        from notchly import vdesk
+        client = vdesk.VirtualDesktopClient()
+
+        def dying_child():
+            # Simula o processo filho morrendo (janela da área virtual fechada)
+            client.proc = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.readline()"],
+                                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+        with patch.object(client, "_spawn", side_effect=dying_child):
+            with self.assertRaises(vdesk.VirtualDesktopError):
+                client.click(1)
+            self.assertIsNone(client.proc)
+            with self.assertRaises(vdesk.VirtualDesktopError):
+                client.key("a")   # recria o processo na próxima ação
+            client.stop()
+
+    def test_results_and_errors_come_back_from_the_child(self):
+        from notchly import vdesk
+        client = vdesk.VirtualDesktopClient()
+        script = ("import json, sys\n"
+                  "for line in sys.stdin:\n"
+                  "    r = json.loads(line)\n"
+                  "    out = {'ok': True, 'result': [1600, 900]} if r['method'] == 'screenshot' else {'ok': False, 'error': 'boom'}\n"
+                  "    print(json.dumps(out), flush=True)\n")
+
+        def child():
+            client.proc = subprocess.Popen([sys.executable, "-c", script], stdin=subprocess.PIPE,
+                                           stdout=subprocess.PIPE, text=True, bufsize=1)
+
+        with patch.object(client, "_spawn", side_effect=child):
+            width, height = client.screenshot(Path("/tmp/x.png"))
+            self.assertEqual((width, height), (1600, 900))
+            with self.assertRaisesRegex(vdesk.VirtualDesktopError, "boom"):
+                client.click(1)
+            client.stop()
+        self.assertIsNone(client.proc)
+
+
+class ComputerControlTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.desktop = FakeDesktop()
+        self.patches = [
+            patch.object(actions, "desktop", self.desktop),
+            patch.object(actions, "TMP", Path(self.tmp.name)),
+            patch.object(actions, "allow_computer", True),
+            patch.dict(actions.SCREEN, {"width": 0, "height": 0, "x": None, "y": None}),
+            patch.object(actions, "CURSOR_LEAD", 0),
+            patch.object(actions, "SETTLE", 0),
+            patch.object(actions.time, "sleep"),
+        ]
+        for item in self.patches:
+            item.start()
+
+    def tearDown(self):
+        for item in reversed(self.patches):
+            item.stop()
+        self.tmp.cleanup()
+
+    def names(self):
+        return [name for name, _ in self.desktop.calls]
+
+    def test_screenshot_explains_coordinate_system(self):
+        result = actions.computer("screenshot")
+        self.assertTrue(Path(result["image_path"]).is_file())
+        self.assertIn("0 to 1000", result["message"])
+
+    def test_click_without_screenshot_only_looks_first(self):
+        result = actions.computer("click", x=500, y=500)
+        self.assertEqual(self.names(), ["screenshot"])
+        self.assertIn("Look at this screenshot first", result["message"])
+
+    def test_click_maps_normalized_point_to_virtual_pixels(self):
+        actions.computer("screenshot")
+        result = actions.computer("click", x=500, y=1000)
+        self.assertIn(("move", (800, 899)), self.desktop.calls)
+        self.assertIn(("click", (800, 899, "left", 1)), self.desktop.calls)
+        self.assertEqual(self.names()[-1], "screenshot")
+        self.assertIn("image_path", result)
+
+    def test_double_and_right_click(self):
+        actions.computer("screenshot")
+        actions.computer("double_click", x=0, y=0)
+        actions.computer("right_click", x=1000, y=0)
+        clicks = [args for name, args in self.desktop.calls if name == "click"]
+        self.assertEqual(clicks, [(0, 0, "left", 2), (1599, 0, "right", 1)])
+
+    def test_dangerous_key_needs_voice_confirmation(self):
+        actions.computer("screenshot")
+        with patch.object(actions, "confirm", return_value=False) as confirm, \
+             patch.object(actions, "strings", {"confirm_key": "Press {keys}?"}):
+            result = actions.computer("key", keys="Alt + F4")
+        confirm.assert_called_once_with("Press alt+f4?")
+        self.assertIn("did not confirm", result)
+        self.assertNotIn("key", self.names())
+
+    def test_typing_and_shortcuts_reach_the_virtual_desktop(self):
+        actions.computer("screenshot")
+        actions.computer("type", text="olá, mundo")
+        actions.computer("key", keys="ctrl+l")
+        sent = [(name, args) for name, args in self.desktop.calls if name in ("type", "key")]
+        self.assertEqual(sent, [("type", ("olá, mundo",)), ("key", ("ctrl+l",))])
+
+    def test_open_url_launches_browser_with_isolated_profile(self):
+        with tempfile.TemporaryDirectory() as profiles, tempfile.NamedTemporaryFile(
+                "w", suffix=".desktop", delete=False) as entry:
+            entry.write("[Desktop Entry]\nName=Brave\nExec=/usr/bin/brave-browser-stable %U\n")
+            entry.flush()
+            app = {"id": "brave-browser", "name": "Brave", "path": entry.name}
+            with patch.object(actions, "list_apps", return_value={"brave-browser": app}), \
+                 patch.object(actions, "default_browser", return_value="brave-browser"), \
+                 patch("notchly.vdesk.PROFILE_DIR", Path(profiles)):
+                result = actions.computer("open_url", url="example.com")
+            os.unlink(entry.name)
+        argv = next(args[0] for name, args in self.desktop.calls if name == "launch")
+        self.assertEqual(argv[0], "/usr/bin/brave-browser-stable")
+        self.assertIn(f"--user-data-dir={Path(profiles) / 'brave-browser'}", argv)
+        self.assertEqual(argv[-1], "https://example.com")
+        self.assertIn("Opened Brave at https://example.com", result["message"])
+
+    def test_repeated_identical_action_is_stopped(self):
+        actions.RECENT.clear()
+        actions.computer("screenshot")
+        results = [actions.computer("click", x=10, y=10) for _ in range(3)]
+        self.assertIn("image_path", results[1])
+        self.assertIn("try something different", results[2])
+        self.assertEqual(len([n for n in self.names() if n == "click"]), 2)
+
+    def test_repeating_is_fine_while_the_screen_changes(self):
+        actions.reset_task()
+        actions.computer("screenshot")
+        results = []
+        for i in range(4):
+            self.desktop.frame = f"page {i}".encode()   # cada rolagem mostra conteúdo novo
+            results.append(actions.computer("scroll", direction="down"))
+        self.assertTrue(all("image_path" in r for r in results))
+        self.assertEqual(len([n for n in self.names() if n == "scroll"]), 4)
+
+    def test_new_request_forgets_old_repeats(self):
+        actions.reset_task()
+        actions.computer("click", x=10, y=10)
+        actions.computer("click", x=10, y=10)
+        actions.reset_task()
+        self.assertIn("image_path", actions.computer("click", x=10, y=10))
+
+    def test_disabled_or_unavailable_desktop_is_reported(self):
+        with patch.object(actions, "allow_computer", False):
+            self.assertIn("disabled", actions.computer("screenshot"))
+        with patch.object(actions, "desktop", None):
+            self.assertIn("not available", actions.computer("screenshot"))
+            self.assertNotIn("computer", [t["function"]["name"] for t in actions.tools()])
+
+    def test_only_latest_screenshot_stays_in_context(self):
+        from notchly.engine import drop_old_images
+        messages = [{"role": "tool", "content": "a", "images": ["x"]},
+                    {"role": "tool", "content": "b", "images": ["y"]}]
+        drop_old_images(messages)
+        self.assertFalse(any("images" in m for m in messages))
+
+    def test_screen_tasks_get_more_tool_rounds(self):
+        assistant = object.__new__(Assistant)
+        assistant.cfg = {"ollama_model": "test", "ollama_url": "http://localhost"}
+        assistant.lang = {"prompt_name": "Portuguese"}
+        assistant.name = "Test"
+        assistant.conversation = []
+        assistant.interrupted = False
+        assistant.text = {"thinking": "thinking", "actions": {}, "llm_error": "error",
+                          "tool_limit": "Limite."}
+        assistant.notch = Mock()
+        spoken = capture_speech(assistant)
+        step = {"tool_calls": [{"function": {"name": "computer", "arguments": {"action": "screenshot"}}}]}
+        assistant.chat = Mock(side_effect=[step] * 8 + [{"content": "Feito."}])
+        assistant.run_computer_action = Mock(return_value={"message": "ok", "image_path": ""})
+
+        assistant.ask("pesquise isso no navegador")
+
+        self.assertEqual(assistant.run_computer_action.call_count, 8)
+        self.assertEqual(spoken, ["Feito."])
+
+
+class VirtualDesktopHelperTests(unittest.TestCase):
+    def test_keysyms(self):
+        from notchly import vdesk
+        self.assertEqual(vdesk.key_keysym("Ctrl"), 0xffe3)
+        self.assertEqual(vdesk.key_keysym("enter"), 0xff0d)
+        self.assertEqual(vdesk.key_keysym("F5"), 0xffc2)
+        self.assertEqual(vdesk.key_keysym("L"), ord("l"))
+        self.assertEqual(vdesk.char_keysym("ã"), 0xe3)
+        self.assertEqual(vdesk.char_keysym("€"), 0x01000000 + 0x20ac)
+
+    def test_png_writer_produces_valid_file(self):
+        from notchly import vdesk
+        import zlib as _zlib
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "x.png"
+            vdesk.write_png(path, np.full((2, 3, 3), 200, dtype=np.uint8))
+            data = path.read_bytes()
+        self.assertTrue(data.startswith(b"\x89PNG\r\n\x1a\n"))
+        idat = data[data.index(b"IDAT") + 4:data.index(b"IEND") - 8]
+        self.assertEqual(len(_zlib.decompress(idat)), 2 * (1 + 3 * 3))
+
+    def test_browser_profiles_are_isolated(self):
+        from notchly import vdesk
+        with tempfile.TemporaryDirectory() as profiles, patch.object(vdesk, "PROFILE_DIR", Path(profiles)):
+            firefox = vdesk.isolated_args(["firefox"], "firefox")
+            chrome = vdesk.isolated_args(["/usr/bin/google-chrome"], "chrome")
+        self.assertEqual(firefox[1:], ["--profile", str(Path(profiles) / "firefox"), "--no-remote"])
+        self.assertIn("--ozone-platform=x11", chrome)
+
+    def test_xauthority_entry_format(self):
+        from notchly import vdesk
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "auth"
+            vdesk.write_xauthority(path, 71, b"\x01" * 16)
+            data = path.read_bytes()
+            mode = path.stat().st_mode & 0o777
+        self.assertEqual(data[:2], b"\xff\xff")
+        self.assertIn(b"71", data)
+        self.assertIn(b"MIT-MAGIC-COOKIE-1", data)
+        self.assertEqual(mode, 0o600)

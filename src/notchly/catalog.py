@@ -20,15 +20,65 @@ DEDICATED_WAKE = {
 }
 
 
+# Supertonic 3: um único modelo ONNX (~390 MB) fala todos os idiomas, com voz
+# bem mais natural que a Piper e ~5x mais rápido que o tempo real na CPU.
+# Revisão fixa do repositório no Hugging Face (o projeto foi arquivado).
+SUPERTONIC_REV = "724fb5abbf5502583fb520898d45929e62f02c0b"
+SUPERTONIC = f"https://huggingface.co/Supertone/supertonic-3/resolve/{SUPERTONIC_REV}"
+SUPERTONIC_DIR = "supertonic3"
+SUPERTONIC_FILES = [
+    "onnx/tts.json", "onnx/unicode_indexer.json", "onnx/duration_predictor.onnx",
+    "onnx/text_encoder.onnx", "onnx/vector_estimator.onnx", "onnx/vocoder.onnx",
+]
+SUPERTONIC_WORDS = {
+    "pt": ("Natural", "feminina", "masculina"),
+    "en": ("Natural", "female", "male"),
+    "es": ("Natural", "femenina", "masculina"),
+    "fr": ("Naturelle", "féminine", "masculine"),
+    "de": ("Natürlich", "weiblich", "männlich"),
+    "it": ("Naturale", "femminile", "maschile"),
+}
+
+
+def supertonic_voices(lang):
+    """Vozes Supertonic com rótulos no idioma (F1..F5, M1..M5)."""
+    natural, female, male = SUPERTONIC_WORDS[lang]
+    voices = []
+    for prefix, gender in (("F", female), ("M", male)):
+        for n in range(1, 6):
+            style = f"{prefix}{n}"
+            voices.append({
+                "id": f"supertonic-{style}",
+                "engine": "supertonic",
+                "style": style,
+                "label": f"{natural} {n} ({gender})",
+                # (url, caminho relativo à pasta de modelos)
+                "files": [(f"{SUPERTONIC}/{f}", f"{SUPERTONIC_DIR}/{f}") for f in SUPERTONIC_FILES]
+                + [(f"{SUPERTONIC}/voice_styles/{style}.json", f"{SUPERTONIC_DIR}/voice_styles/{style}.json")],
+                "size_mb": 380,
+            })
+    return voices
+
+
 def piper_voice(lang_dir, locale, speaker, quality, label):
-    base = f"{PIPER}/{lang_dir}/{locale}/{speaker}/{quality}/{locale}-{speaker}-{quality}"
+    voice_id = f"{locale}-{speaker}-{quality}"
+    base = f"{PIPER}/{lang_dir}/{locale}/{speaker}/{quality}/{voice_id}"
     return {
-        "id": f"{locale}-{speaker}-{quality}",
-        "label": label,
-        "onnx": base + ".onnx",
-        "json": base + ".onnx.json",
+        "id": voice_id,
+        "engine": "piper",
+        "label": f"{label} · Piper",
+        "files": [(base + ".onnx.json", f"voices/{voice_id}.onnx.json"),
+                  (base + ".onnx", f"voices/{voice_id}.onnx")],
         "size_mb": 63,
     }
+
+
+def find_voice(voice_id):
+    for language in LANGUAGES.values():
+        for voice in language["voices"]:
+            if voice["id"] == voice_id:
+                return voice
+    return None
 
 
 LANGUAGES = {
@@ -39,6 +89,7 @@ LANGUAGES = {
         "wake_prefix": "ei",
         "vosk": {"name": "vosk-model-small-pt-0.3", "url": f"{VOSK}/vosk-model-small-pt-0.3.zip", "size_mb": 32},
         "voices": [
+            *supertonic_voices("pt"),
             piper_voice("pt", "pt_BR", "faber", "medium", "Faber (masculina)"),
             piper_voice("pt", "pt_BR", "cadu", "medium", "Cadu (masculina)"),
             piper_voice("pt", "pt_BR", "jeff", "medium", "Jeff (masculina)"),
@@ -51,6 +102,7 @@ LANGUAGES = {
         "wake_prefix": "hey",
         "vosk": {"name": "vosk-model-small-en-us-0.15", "url": f"{VOSK}/vosk-model-small-en-us-0.15.zip", "size_mb": 41},
         "voices": [
+            *supertonic_voices("en"),
             piper_voice("en", "en_US", "lessac", "medium", "Lessac (female)"),
             piper_voice("en", "en_US", "ryan", "medium", "Ryan (male)"),
             piper_voice("en", "en_US", "amy", "medium", "Amy (female)"),
@@ -63,6 +115,7 @@ LANGUAGES = {
         "wake_prefix": "oye",
         "vosk": {"name": "vosk-model-small-es-0.42", "url": f"{VOSK}/vosk-model-small-es-0.42.zip", "size_mb": 40},
         "voices": [
+            *supertonic_voices("es"),
             piper_voice("es", "es_ES", "davefx", "medium", "Davefx (masculina)"),
             piper_voice("es", "es_MX", "claude", "high", "Claude (México)"),
         ],
@@ -74,6 +127,7 @@ LANGUAGES = {
         "wake_prefix": "dis",
         "vosk": {"name": "vosk-model-small-fr-0.22", "url": f"{VOSK}/vosk-model-small-fr-0.22.zip", "size_mb": 42},
         "voices": [
+            *supertonic_voices("fr"),
             piper_voice("fr", "fr_FR", "siwis", "medium", "Siwis (féminine)"),
         ],
     },
@@ -84,6 +138,7 @@ LANGUAGES = {
         "wake_prefix": "hallo",
         "vosk": {"name": "vosk-model-small-de-0.15", "url": f"{VOSK}/vosk-model-small-de-0.15.zip", "size_mb": 46},
         "voices": [
+            *supertonic_voices("de"),
             piper_voice("de", "de_DE", "thorsten", "medium", "Thorsten (männlich)"),
         ],
     },
@@ -94,6 +149,7 @@ LANGUAGES = {
         "wake_prefix": "ehi",
         "vosk": {"name": "vosk-model-small-it-0.22", "url": f"{VOSK}/vosk-model-small-it-0.22.zip", "size_mb": 50},
         "voices": [
+            *supertonic_voices("it"),
             piper_voice("it", "it_IT", "paola", "medium", "Paola (femminile)"),
         ],
     },
@@ -117,6 +173,7 @@ STRINGS = {
         "listening": "Ouvindo", "thinking": "Pensando", "speaking": "Falando",
         "transcribing": "Transcrevendo", "confirm_label": "Confirma?", "understanding": "Entendendo",
         "confirm_run": "Vou executar o comando: {command}. Confirma?",
+        "confirm_key": "Vou apertar {keys}. Confirma?",
         "confirm_close": "Posso fechar o {app}?",
         "project_location": "Em qual pasta devo colocar o projeto? Diga o caminho completo ou o nome de uma pasta pessoal.",
         "confirm_project": "Vou criar {name} em {path}. Confirma?",
@@ -126,7 +183,7 @@ STRINGS = {
         "yes": ["sim", "confirmo", "confirma", "pode", "claro", "manda", "ok", "beleza", "positivo"],
         "no": ["nao", "não", "cancela", "cancelar", "pare", "negativo"],
         "actions": {
-            "open_app": "Abrindo app", "close_app": "Fechando app", "web_search": "Pesquisando",
+            "computer": "Usando o computador", "open_app": "Abrindo app", "close_app": "Fechando app", "web_search": "Pesquisando",
             "open_url": "Abrindo site", "open_folder": "Abrindo pasta", "set_volume": "Volume",
             "create_project": "Criando projeto", "edit_project_files": "Editando código",
             "media_control": "Mídia", "take_screenshot": "Capturando", "lock_screen": "Bloqueando",
@@ -143,6 +200,7 @@ STRINGS = {
         "listening": "Listening", "thinking": "Thinking", "speaking": "Speaking",
         "transcribing": "Transcribing", "confirm_label": "Confirm?", "understanding": "Understanding",
         "confirm_run": "I'm going to run the command: {command}. Do you confirm?",
+        "confirm_key": "I'm going to press {keys}. Do you confirm?",
         "confirm_close": "May I close {app}?",
         "project_location": "In which folder should I put the project? Say the full path or a personal folder name.",
         "confirm_project": "I will create {name} in {path}. Do you confirm?",
@@ -152,7 +210,7 @@ STRINGS = {
         "yes": ["yes", "yeah", "confirm", "sure", "ok", "okay", "go", "do"],
         "no": ["no", "cancel", "stop", "don't", "nope"],
         "actions": {
-            "open_app": "Opening app", "close_app": "Closing app", "web_search": "Searching",
+            "computer": "Using the computer", "open_app": "Opening app", "close_app": "Closing app", "web_search": "Searching",
             "open_url": "Opening site", "open_folder": "Opening folder", "set_volume": "Volume",
             "create_project": "Creating project", "edit_project_files": "Editing code",
             "media_control": "Media", "take_screenshot": "Capturing", "lock_screen": "Locking",
@@ -168,6 +226,7 @@ STRINGS = {
         "listening": "Escuchando", "thinking": "Pensando", "speaking": "Hablando",
         "transcribing": "Transcribiendo", "confirm_label": "¿Confirmas?", "understanding": "Entendiendo",
         "confirm_run": "Voy a ejecutar el comando: {command}. ¿Confirmas?",
+        "confirm_key": "Voy a pulsar {keys}. ¿Confirmas?",
         "confirm_close": "¿Puedo cerrar {app}?",
         "project_location": "¿En qué carpeta guardo el proyecto? Di la ruta completa o el nombre de una carpeta personal.",
         "confirm_project": "Voy a crear {name} en {path}. ¿Confirmas?",
@@ -177,7 +236,7 @@ STRINGS = {
         "yes": ["si", "sí", "confirmo", "claro", "vale", "ok", "dale"],
         "no": ["no", "cancela", "cancelar", "para"],
         "actions": {
-            "open_app": "Abriendo app", "close_app": "Cerrando app", "web_search": "Buscando",
+            "computer": "Usando el equipo", "open_app": "Abriendo app", "close_app": "Cerrando app", "web_search": "Buscando",
             "open_url": "Abriendo sitio", "open_folder": "Abriendo carpeta", "set_volume": "Volumen",
             "create_project": "Creando proyecto", "edit_project_files": "Editando código",
             "media_control": "Multimedia", "take_screenshot": "Capturando", "lock_screen": "Bloqueando",
@@ -190,6 +249,7 @@ STRINGS = {
         "listening": "J'écoute", "thinking": "Je réfléchis", "speaking": "Je parle",
         "transcribing": "Transcription", "confirm_label": "Confirmer ?", "understanding": "Compréhension",
         "confirm_run": "Je vais exécuter la commande : {command}. Tu confirmes ?",
+        "confirm_key": "Je vais appuyer sur {keys}. Tu confirmes ?",
         "confirm_close": "Je peux fermer {app} ?",
         "project_location": "Dans quel dossier dois-je placer le projet ? Indique le chemin complet ou le nom d'un dossier personnel.",
         "confirm_project": "Je vais créer {name} dans {path}. Tu confirmes ?",
@@ -199,7 +259,7 @@ STRINGS = {
         "yes": ["oui", "confirme", "vas", "ok", "daccord", "d'accord"],
         "no": ["non", "annule", "annuler", "arrête"],
         "actions": {
-            "open_app": "Ouverture", "close_app": "Fermeture", "web_search": "Recherche",
+            "computer": "J'utilise l'ordinateur", "open_app": "Ouverture", "close_app": "Fermeture", "web_search": "Recherche",
             "open_url": "Ouverture du site", "open_folder": "Dossier", "set_volume": "Volume",
             "create_project": "Création du projet", "edit_project_files": "Modification du code",
             "media_control": "Média", "take_screenshot": "Capture", "lock_screen": "Verrouillage",
@@ -212,6 +272,7 @@ STRINGS = {
         "listening": "Ich höre zu", "thinking": "Denke nach", "speaking": "Spreche",
         "transcribing": "Transkribiere", "confirm_label": "Bestätigen?", "understanding": "Verstehe",
         "confirm_run": "Ich werde den Befehl ausführen: {command}. Bestätigst du?",
+        "confirm_key": "Ich drücke {keys}. Bestätigst du?",
         "confirm_close": "Darf ich {app} schließen?",
         "project_location": "In welchem Ordner soll das Projekt gespeichert werden? Nenne den vollständigen Pfad oder einen persönlichen Ordner.",
         "confirm_project": "Ich erstelle {name} in {path}. Bestätigst du?",
@@ -221,7 +282,7 @@ STRINGS = {
         "yes": ["ja", "bestätige", "klar", "ok", "okay", "mach"],
         "no": ["nein", "abbrechen", "stopp", "nicht"],
         "actions": {
-            "open_app": "Öffne App", "close_app": "Schließe App", "web_search": "Suche",
+            "computer": "Bediene den Computer", "open_app": "Öffne App", "close_app": "Schließe App", "web_search": "Suche",
             "open_url": "Öffne Seite", "open_folder": "Öffne Ordner", "set_volume": "Lautstärke",
             "create_project": "Projekt erstellen", "edit_project_files": "Code bearbeiten",
             "media_control": "Medien", "take_screenshot": "Bildschirmfoto", "lock_screen": "Sperre",
@@ -234,6 +295,7 @@ STRINGS = {
         "listening": "Ascolto", "thinking": "Penso", "speaking": "Parlo",
         "transcribing": "Trascrivo", "confirm_label": "Confermi?", "understanding": "Capisco",
         "confirm_run": "Sto per eseguire il comando: {command}. Confermi?",
+        "confirm_key": "Sto per premere {keys}. Confermi?",
         "confirm_close": "Posso chiudere {app}?",
         "project_location": "In quale cartella devo salvare il progetto? Indica il percorso completo o il nome di una cartella personale.",
         "confirm_project": "Creo {name} in {path}. Confermi?",
@@ -243,7 +305,7 @@ STRINGS = {
         "yes": ["si", "sì", "confermo", "certo", "ok", "vai"],
         "no": ["no", "annulla", "ferma"],
         "actions": {
-            "open_app": "Apro app", "close_app": "Chiudo app", "web_search": "Cerco",
+            "computer": "Uso il computer", "open_app": "Apro app", "close_app": "Chiudo app", "web_search": "Cerco",
             "open_url": "Apro sito", "open_folder": "Apro cartella", "set_volume": "Volume",
             "create_project": "Creo progetto", "edit_project_files": "Modifico codice",
             "media_control": "Media", "take_screenshot": "Cattura", "lock_screen": "Blocco",

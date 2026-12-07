@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 
-from .catalog import APP_ID, LANGUAGES
+from .catalog import APP_ID, LANGUAGES, SUPERTONIC_DIR
 
 
 def _xdg(var, default):
@@ -25,12 +25,13 @@ DEFAULTS = {
     "language": "pt-BR",
     "wake_phrase": "hey jarvis",
     "wake_engine": "openwakeword",       # ou "vosk"
-    "voice": "pt_BR-faber-medium",
+    "voice": "supertonic-F1",
     "microphone": "",                    # node.name do PipeWire; vazio = padrão
     "whisper_model": "small",
     "ollama_url": "http://127.0.0.1:11434",
     "ollama_model": "qwen3.5:4b",
     "allow_commands": True,
+    "computer_control": True,            # área de trabalho própria da IA (Xephyr)
     "notch": True,
     "notch_monitor": "",
     "silence_seconds": 1.2,
@@ -70,8 +71,17 @@ def voice_paths(voice_id):
     return base.with_suffix(".onnx"), Path(str(base) + ".onnx.json")
 
 
+def supertonic_dir():
+    return MODELS_DIR / SUPERTONIC_DIR
+
+
+def voice_files(voice):
+    """[(url, destino)] de tudo o que a voz precisa baixar."""
+    return [(url, MODELS_DIR / rel) for url, rel in voice["files"]]
+
+
 def voice_ready(voice):
-    return voice_paths(voice["id"])[0].is_file()
+    return all(dest.is_file() for _, dest in voice_files(voice))
 
 
 def vosk_path(model_name):

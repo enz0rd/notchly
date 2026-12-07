@@ -84,8 +84,10 @@ PY="$APPDIR/usr/python/bin/python3"
 PIP=("$PY" -s -m pip install -q --no-warn-script-location --cache-dir "$CACHE/pip")
 "${PIP[@]}" --only-binary=:all: -r "$SRC/requirements.txt"
 # Sem dependências: openwakeword pede tflite-runtime (não usado, rodamos ONNX);
-# vosk 0.3.45 pede pacotes só usados pelo servidor/transcritor
-"${PIP[@]}" --no-deps openwakeword==0.6.0 vosk==0.3.45 srt
+# vosk 0.3.45 pede pacotes só usados pelo servidor/transcritor;
+# supertonic só precisa de numpy e onnxruntime (o download dos modelos é nosso);
+# num2words só usa o docopt na linha de comando
+"${PIP[@]}" --no-deps openwakeword==0.6.0 vosk==0.3.45 srt supertonic==1.3.1 num2words==0.5.14
 "$PY" -s -m pip uninstall -q -y pip
 find "$APPDIR/usr/python" -name "__pycache__" -type d -prune -exec rm -rf {} +
 rm -rf "$APPDIR/usr/python/lib/python3.14/test" "$APPDIR/usr/python/lib/python3.14/idlelib" \
@@ -137,7 +139,7 @@ Categories=Utility;Accessibility;
 EOF
 
 echo "==> Teste rápido do Python embutido"
-"$PY" -s -E -c "import numpy, scipy, onnxruntime, vosk, piper, openwakeword.model, openwakeword.vad; print('imports ok')"
+"$PY" -s -E -c "import numpy, scipy, onnxruntime, vosk, piper, supertonic, num2words, openwakeword.model, openwakeword.vad; print('imports ok')"
 
 echo "==> SquashFS + runtime"
 rm -f "$BUILD/app.squashfs"

@@ -9,6 +9,7 @@ import queue
 import shutil
 import subprocess
 import threading
+import time
 
 import numpy as np
 
@@ -116,39 +117,74 @@ def rms(frame):
     return float(np.sqrt(np.mean((frame.astype(np.float32) / 32768.0) ** 2)))
 
 
+PLAY_LEAD = 0.15  # quanto o áudio enviado pode ficar à frente do que já tocou (s)
+
+
 def play(audio, rate, stop_event=None, on_chunk=None):
     """Toca áudio float32 mono em blocos e permite interromper a reprodução."""
-    audio = np.clip(np.asarray(audio, dtype=np.float32), -1.0, 1.0)
+    return play_stream([audio], rate, stop_event=stop_event, on_chunk=on_chunk)
+
+
+def play_stream(chunks, rate, stop_event=None, on_chunk=None):
+    """Toca uma sequência de trechos float32 mono num único processo de saída.
+
+    Os trechos podem ir chegando (um gerador): a reprodução começa no primeiro
+    e não há estalos entre eles. O envio é cadenciado em tempo real para que
+    on_chunk (nível do notch) e a interrupção acompanhem o que está tocando.
+    """
     if shutil.which("pw-play"):
         cmd = ["pw-play", "--raw", "--rate", str(rate), "--channels", "1", "--format", "f32", "-"]
     elif shutil.which("paplay"):
         cmd = ["paplay", "--raw", f"--rate={rate}", "--channels=1", "--format=float32le"]
     else:
         raise RuntimeError("Nem pw-play nem paplay encontrados.")
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            env=clean_env())
+    proc = None
+    block = max(1, int(rate * 0.08))
+    sent = 0.0          # segundos de áudio enviados
+    start = None        # instante em que o primeiro bloco foi enviado
+
+    def stopped():
+        return stop_event is not None and stop_event.is_set()
+
     try:
-        chunk_size = max(1, int(rate * 0.08))
-        for offset in range(0, len(audio), chunk_size):
-            if stop_event is not None and stop_event.is_set():
-                proc.terminate()
+        for audio in chunks:
+            if stopped():
                 break
-            chunk = audio[offset:offset + chunk_size]
-            proc.stdin.write(chunk.tobytes())
-            proc.stdin.flush()
-            if on_chunk is not None:
-                on_chunk(float(np.sqrt(np.mean(chunk * chunk))))
+            audio = np.clip(np.asarray(audio, dtype=np.float32).reshape(-1), -1.0, 1.0)
+            if proc is None:
+                proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                        env=clean_env())
+            for offset in range(0, len(audio), block):
+                if stopped():
+                    break
+                now = time.monotonic()
+                if start is None or now - start > sent + PLAY_LEAD:
+                    start = now - sent  # início ou a síntese atrasou: realinha o relógio
+                wait = start + sent - PLAY_LEAD - now
+                if wait > 0:
+                    time.sleep(wait)
+                chunk = audio[offset:offset + block]
+                proc.stdin.write(chunk.tobytes())
+                proc.stdin.flush()
+                sent += len(chunk) / rate
+                if on_chunk is not None:
+                    on_chunk(float(np.sqrt(np.mean(chunk * chunk))))
+    except BrokenPipeError:
+        pass
     finally:
-        proc.stdin.close()
-        if proc.poll() is None:
-            if stop_event is not None and stop_event.is_set():
+        if proc is not None:
+            if stopped():
                 proc.terminate()
             try:
-                proc.wait(timeout=2)
+                proc.stdin.close()
+            except BrokenPipeError:
+                pass
+            try:
+                proc.wait(timeout=PLAY_LEAD + 2)
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
-    return stop_event is None or not stop_event.is_set()
+    return not stopped()
 
 
 def beep(duration=0.38, volume=0.075):

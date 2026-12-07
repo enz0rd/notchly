@@ -6,12 +6,15 @@ Comandos de terminal e fechar apps pedem confirmação por voz.
 """
 
 import configparser
+import hashlib
 import html
 import json
 import os
 import re
 import shutil
 import subprocess
+import tempfile
+import time
 import unicodedata
 from datetime import datetime
 from pathlib import Path
@@ -26,9 +29,15 @@ HOME = Path.home()
 # Preenchidos pelo motor na inicialização
 confirm = None          # função(pergunta) -> bool
 ask_directory = None    # função(pergunta) -> diretório dito pelo usuário
-cursor = None           # função(x, y, ação) -> notifica o cursor visual
+desktop = None          # vdesk.VirtualDesktop: a área de trabalho própria da IA
 strings = {}            # textos do idioma escolhido
 allow_commands = True
+allow_computer = True
+TMP = Path(tempfile.gettempdir())
+
+
+class DesktopError(RuntimeError):
+    pass
 
 
 def normalize(text):
@@ -40,16 +49,6 @@ def normalize(text):
 def launch(argv):
     subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, start_new_session=True, env=clean_env())
-
-
-def animate_cursor(x, y, typing=False):
-    if not cursor:
-        return
-    cursor(x, y, "move")
-    cursor(x, y, "click")
-    if typing:
-        cursor(x, y, "type")
-    cursor(x, y, "hide")
 
 
 def run(argv, timeout=10):
@@ -168,9 +167,6 @@ def open_app(name):
     if app is None:
         return (f"No installed application matching '{name}' was found. "
                 f"If '{name}' is a website, call open_url with its address instead.")
-    app_name = normalize(app["name"])
-    x, y = (0.72, 0.14) if any(word in app_name for word in ("code", "studio", "editor", "zed")) else (0.50, 0.30)
-    animate_cursor(x, y)
     if have("gio"):
         launch(["gio", "launch", app["path"]])
     elif have("gtk-launch"):
@@ -199,14 +195,6 @@ def close_app(name):
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/140.0"
 
 
-def _animate_browser_search():
-    if cursor:
-        cursor(0.24, 0.14, "move")
-        cursor(0.24, 0.14, "click")
-        cursor(0.24, 0.14, "type")
-        cursor(0.24, 0.14, "hide")
-
-
 def open_url(url, browser=None):
     url = url.strip()
     if not re.match(r"^[a-z]+://", url):
@@ -221,7 +209,6 @@ def open_url(url, browser=None):
         app = find_app(browser)
         if app is None:
             return f"No installed browser matching '{browser}' was found; the site was not opened."
-        _animate_browser_search()
         if have("gio"):
             launch(["gio", "launch", app["path"], url])
         elif have("gtk-launch"):
@@ -230,7 +217,6 @@ def open_url(url, browser=None):
             return "No launcher tool (gio or gtk-launch) available to choose the browser."
         return f"Opened {host} in {app['name']}."
 
-    _animate_browser_search()
     launch(["xdg-open", url])
     return f"Opened {host} in the default browser."
 
@@ -246,7 +232,6 @@ def web_search(query, open_browser=False, browser=None):
         if browser:
             opened = open_url(search_url, browser)
         else:
-            _animate_browser_search()
             launch(["xdg-open", search_url])
             opened = "Opened the search in the default browser."
     try:
@@ -375,11 +360,6 @@ def _open_code_editor(project_dir):
     return False
 
 
-def _animate_code_cursor(index, action="type"):
-    if cursor:
-        cursor(min(0.90, 0.70 + (index % 3) * 0.07), min(0.86, 0.18 + (index // 3) * 0.08), action)
-
-
 def create_project(name, files, parent_directory=None, open_in_editor=False):
     name = str(name).strip()
     if not name or name in (".", "..", ".git") or "/" in name or "\\" in name or "\0" in name:
@@ -399,23 +379,16 @@ def create_project(name, files, parent_directory=None, open_in_editor=False):
 
     try:
         project_dir.mkdir()
-        if cursor:
-            cursor(0.68, 0.15, "move")
         if open_in_editor:
             editor_opened = _open_code_editor(project_dir)
         else:
             editor_opened = False
-        if cursor:
-            cursor(0.68, 0.15, "click")
 
-        for index, (relative, content) in enumerate(validated):
-            _animate_code_cursor(index)
+        for relative, content in validated:
             target = project_dir / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             with target.open("x", encoding="utf-8", newline="") as output:
                 output.write(content)
-        if cursor:
-            cursor(0.72, 0.78, "click")
         editor_note = ""
         if open_in_editor and not editor_opened:
             editor_note = " No supported code editor was found, so it was not opened."
@@ -423,9 +396,6 @@ def create_project(name, files, parent_directory=None, open_in_editor=False):
         return f"Created project at {project_dir}. Files: {names}.{editor_note}"
     except OSError as error:
         return f"Project creation stopped: {error}. Files may have been partially created in {project_dir}."
-    finally:
-        if cursor:
-            cursor(0.72, 0.78, "hide")
 
 
 def edit_project_files(directory, files, open_in_editor=False):
@@ -454,11 +424,7 @@ def edit_project_files(directory, files, open_in_editor=False):
 
     editor_opened = _open_code_editor(project_dir) if open_in_editor else False
     try:
-        if cursor:
-            cursor(0.68, 0.15, "move")
-            cursor(0.68, 0.15, "click")
-        for index, (relative, content) in enumerate(validated):
-            _animate_code_cursor(index)
+        for relative, content in validated:
             target = project_dir / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
@@ -468,9 +434,6 @@ def edit_project_files(directory, files, open_in_editor=False):
         return f"Updated project files in {project_dir}: {', '.join(names)}.{note}"
     except OSError as error:
         return f"Project edit stopped: {error}. Some files may already have been updated in {project_dir}."
-    finally:
-        if cursor:
-            cursor(0.72, 0.78, "hide")
 
 
 def set_volume(percent=None, change=None, mute=None):
@@ -560,11 +523,6 @@ def run_command(command, reason=""):
         return "Running terminal commands is disabled in the settings."
     if confirm is None or not confirm(strings["confirm_run"].format(command=command)):
         return "The user did not confirm; the command was not run."
-    if cursor:
-        cursor(0.72, 0.15, "move")
-        cursor(0.72, 0.15, "click")
-        cursor(0.74, 0.19, "type")
-        cursor(0.74, 0.19, "hide")
     try:
         result = subprocess.run(["bash", "-lc", command], capture_output=True, text=True,
                                 timeout=60, env=clean_env())
@@ -572,6 +530,158 @@ def run_command(command, reason=""):
         return "The command took longer than 60 seconds and was stopped."
     output = (result.stdout + result.stderr).strip()
     return f"Exit code {result.returncode}. Output:\n{output[-1500:] or '(empty)'}"
+
+
+# ==========================================
+# ÁREA DE TRABALHO DA IA (sessão virtual própria, ver vdesk.py)
+# ==========================================
+
+# Estado da tela que o modelo está vendo
+SCREEN = {"width": 0, "height": 0, "x": None, "y": None}
+CURSOR_LEAD = 0.3       # o cursor da IA aparece no alvo um instante antes do clique
+SETTLE = 0.9            # tempo para a tela reagir antes da nova captura
+SCROLL_STEPS = 5
+REPEAT_LIMIT = 3        # mesma ação seguida sem mudar a tela: o modelo travou
+RECENT = []             # [(ação, imagem depois dela)]
+DANGEROUS_KEYS = {"alt+f4", "ctrl+q", "ctrl+w", "ctrl+shift+w", "ctrl+shift+q", "shift+delete", "shift+del"}
+
+
+def _point(x, y):
+    """Coordenadas do modelo (0 a 1000 na captura) -> pixels da área virtual."""
+    if x is None or y is None:
+        raise DesktopError("x and y are required for this action")
+    fx = min(max(float(x), 0.0), 1000.0) / 1000
+    fy = min(max(float(y), 0.0), 1000.0) / 1000
+    return round(fx * (SCREEN["width"] - 1)), round(fy * (SCREEN["height"] - 1))
+
+
+def _capture():
+    path = TMP / "computer-screen.png"
+    width, height = desktop.screenshot(path)
+    SCREEN.update(width=width, height=height, hash=hashlib.sha1(path.read_bytes()).hexdigest())
+    return path
+
+
+def reset_task():
+    """Começo de um novo pedido: esquece o histórico de ações repetidas."""
+    RECENT.clear()
+    SCREEN.update(x=None, y=None)
+
+
+def _normalize_keys(keys):
+    return "+".join(part.strip().lower() for part in str(keys).replace(" ", "").split("+") if part)
+
+
+def _launch_virtual(name=None, url=None):
+    """Abre um app (ou o navegador com uma URL) dentro da área da IA, com perfil próprio."""
+    from .vdesk import desktop_exec, isolated_args
+
+    if url is not None:
+        url = url.strip()
+        if not re.match(r"^[a-z]+://", url):
+            url = "https://" + url
+        app = find_app(name) if name else list_apps().get(default_browser())
+        if app is None:
+            return None, f"No browser matching '{name or 'default'}' was found."
+    else:
+        app = find_app(name or "")
+        if app is None:
+            return None, f"No installed application matching '{name}' was found."
+    argv = desktop_exec(app["path"])
+    if not argv:
+        return None, f"Could not read how to start {app['name']}."
+    argv = isolated_args(argv, normalize(app["id"]).replace(" ", "-") or "app")
+    if url is not None:
+        argv.append(url)
+    desktop.launch(argv)
+    return app, f"Opened {app['name']}" + (f" at {url}" if url else "")
+
+
+def computer(action, x=None, y=None, text=None, keys=None, direction=None, amount=None,
+             to_x=None, to_y=None, name=None, url=None):
+    """A IA usa a área de trabalho virtual dela, com mouse, teclado e cursor próprios."""
+    if not allow_computer:
+        return "Using the computer is disabled in the settings."
+    if desktop is None:
+        return "The AI desktop is not available on this system."
+    signature = json.dumps([action, x, y, text, keys, direction, to_x, to_y, name, url])
+    previous = RECENT[-(REPEAT_LIMIT - 1):]
+    if (action != "screenshot" and len(previous) == REPEAT_LIMIT - 1
+            and all(sig == signature and shot == SCREEN.get("hash") for sig, shot in previous)):
+        RECENT.clear()
+        return ("You already did exactly this several times and the screen did not change. Do not repeat "
+                "it: look at the latest screenshot and try something different, or stop and tell the user "
+                "what is blocking you.")
+    result = _computer(action, x, y, text, keys, direction, amount, to_x, to_y, name, url)
+    RECENT.append((signature, SCREEN.get("hash")))
+    del RECENT[:-REPEAT_LIMIT]
+    return result
+
+
+def _computer(action, x, y, text, keys, direction, amount, to_x, to_y, name, url):
+    try:
+        if action in ("open_app", "open_url"):
+            app, done = _launch_virtual(name=name, url=url if action == "open_url" else None)
+            if app is None:
+                return done
+            time.sleep(3.5)  # o app precisa abrir antes da captura
+        elif action == "screenshot" or not SCREEN["width"]:
+            path = _capture()
+            note = "" if action == "screenshot" else \
+                "Look at this screenshot first, then repeat the action with coordinates from it. "
+            return {"message": note + "Screenshot of your desktop attached. Point with x and y from 0 to 1000 "
+                                      "relative to this image (0,0 top-left).", "image_path": str(path)}
+        elif action in ("click", "double_click", "right_click", "middle_click", "move"):
+            px, py = _point(x, y)
+            desktop.move(px, py)
+            SCREEN.update(x=px, y=py)
+            if action == "move":
+                done = f"Moved the pointer to ({x}, {y})"
+            else:
+                time.sleep(CURSOR_LEAD)
+                button = {"right_click": "right", "middle_click": "middle"}.get(action, "left")
+                desktop.click(px, py, button, 2 if action == "double_click" else 1)
+                done = f"{action.replace('_', ' ').capitalize()} at ({x}, {y})"
+        elif action == "drag":
+            px, py = _point(x, y)
+            tx, ty = _point(to_x, to_y)
+            desktop.drag(px, py, tx, ty)
+            SCREEN.update(x=tx, y=ty)
+            done = f"Dragged from ({x}, {y}) to ({to_x}, {to_y})"
+        elif action == "type":
+            if not text:
+                raise DesktopError("text is required for type")
+            desktop.type(str(text))
+            done = f"Typed {len(str(text))} characters"
+        elif action == "key":
+            combo = _normalize_keys(keys or text or "")
+            if not combo:
+                raise DesktopError("keys is required for key, e.g. ctrl+l or enter")
+            if combo in DANGEROUS_KEYS and (confirm is None or not confirm(
+                    strings["confirm_key"].format(keys=combo))):
+                return "The user did not confirm; the key was not pressed."
+            desktop.key(combo)
+            done = f"Pressed {combo}"
+        elif action == "scroll":
+            steps = int(amount or SCROLL_STEPS)
+            if x is not None and y is not None:
+                px, py = _point(x, y)
+            else:
+                px, py = SCREEN["width"] // 2, SCREEN["height"] // 2
+            dx, dy = {"up": (0, -steps), "down": (0, steps), "left": (-steps, 0),
+                      "right": (steps, 0)}.get(direction or "down", (0, steps))
+            desktop.scroll(px, py, dx, dy)
+            SCREEN.update(x=px, y=py)
+            done = f"Scrolled {direction or 'down'}"
+        else:
+            return f"Unknown computer action: {action}"
+
+        time.sleep(SETTLE)
+        path = _capture()
+        return {"message": f"{done}. New screenshot attached; check that it worked before the next step.",
+                "image_path": str(path)}
+    except (RuntimeError, OSError) as error:   # DesktopError e VirtualDesktopError
+        return f"Computer action failed: {error}"
 
 
 # ==========================================
@@ -627,9 +737,33 @@ def tools():
                "mute": {"type": "boolean"}}),
         _tool("media_control", "Control the media that is playing (music, video).",
               {"action": {"type": "string", "enum": list(MPRIS_METHODS)}}, ["action"]),
-        _tool("take_screenshot", "Capture the current desktop and attach the image so you can inspect visible applications and UI state."),
+        _tool("take_screenshot", "Capture the user's screen and attach the image so you can see what they are "
+                                  "looking at (it is also saved to their Pictures folder)."),
         _tool("lock_screen", "Lock the computer screen."),
     ]
+    if allow_computer and desktop is not None:
+        result.append(_tool(
+            "computer",
+            "Use YOUR OWN desktop: a separate virtual screen with your own mouse and keyboard, shown to the user "
+            "in a window. It never touches the user's screen, mouse or keyboard, so use it for tasks you do on "
+            "your own (navigate sites, fill forms, use apps). Open things there with action=open_url (url) or "
+            "action=open_app (name); it starts empty and its browser is not logged in to the user's accounts. "
+            "Every action returns a new screenshot; look at it before the next step. x and y go from 0 to 1000 "
+            "relative to the latest screenshot (0,0 top-left), pointing at the center of the element. Click a "
+            "text field before typing. Use key for shortcuts and special keys (enter, tab, esc, ctrl+l…).",
+            {"action": {"type": "string", "enum": ["open_url", "open_app", "screenshot", "click", "double_click",
+                                                   "right_click", "middle_click", "move", "drag", "type", "key",
+                                                   "scroll"]},
+             "url": {"type": "string", "description": "Address for action=open_url"},
+             "name": {"type": "string", "description": "App name for action=open_app (or browser for open_url)"},
+             "x": {"type": "integer", "description": "0-1000, horizontal position on the latest screenshot"},
+             "y": {"type": "integer", "description": "0-1000, vertical position on the latest screenshot"},
+             "text": {"type": "string", "description": "Text to type (action=type)"},
+             "keys": {"type": "string", "description": "Key or combination for action=key, e.g. enter, ctrl+l"},
+             "direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
+             "amount": {"type": "integer", "description": "Scroll steps, default 5"},
+             "to_x": {"type": "integer"}, "to_y": {"type": "integer"}},
+            ["action"]))
     if allow_commands:
         result.append(_tool(
             "run_command",
@@ -645,7 +779,7 @@ FUNCTIONS = {
     "create_project": create_project,
     "edit_project_files": edit_project_files,
     "media_control": media_control, "take_screenshot": take_screenshot,
-    "lock_screen": lock_screen, "run_command": run_command,
+    "lock_screen": lock_screen, "run_command": run_command, "computer": computer,
 }
 
 

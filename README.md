@@ -8,7 +8,7 @@ falar, pensa com um modelo local do [Ollama](https://ollama.com) e responde fala
 Também abre aplicativos, pesquisa na internet e faz tarefas no computador.
 
 *Local voice assistant for Linux with an animated top-of-screen notch. Custom wake
-name, multilingual, runs on your own machine with Ollama, Whisper and Piper TTS.*
+name, multilingual, runs on your own machine with Ollama, Whisper and Supertonic/Piper TTS.*
 
 ## Recursos
 
@@ -22,11 +22,20 @@ name, multilingual, runs on your own machine with Ollama, Whisper and Piper TTS.
   controle de mídia, captura de tela, bloquear a tela e comandos no terminal
   (sempre com confirmação por voz).
 - **Pesquisa em etapas**: encontra páginas, canais e vídeos antes de abrir o resultado exato.
-- **Vozes Piper locais** para português, inglês, espanhol, francês, alemão e italiano.
+- **Voz natural** com o [Supertonic 3](https://huggingface.co/Supertone/supertonic-3): um único modelo local
+  (~380 MB, 10 vozes) para os seis idiomas, rodando na CPU. A resposta do Ollama chega em
+  streaming e é falada frase a frase enquanto o modelo ainda escreve, como num modo de conversa.
+  Números, valores, porcentagens, graus, horas e datas são lidos por extenso em cada idioma.
+  As vozes Piper continuam disponíveis como opção mais leve.
+  Os pesos do Supertonic (licença OpenRAIL-M) são baixados pelo instalador, não vêm na AppImage.
 - **Criação e edição de código**: grava arquivos no projeto, pergunta a pasta e confirma as alterações;
   quando solicitado, abre o projeto em um editor instalado.
-- **Cursor visual animado** durante criação, edição e abertura de buscas no navegador; ele não controla o mouse nem intercepta cliques.
-  O cursor, como o notch, requer um compositor Wayland com layer-shell.
+- **Área de trabalho própria da IA**: para tarefas dentro de apps e sites (navegar, pesquisar, preencher
+  formulários), a IA abre uma janela "Notchly — área de trabalho da IA" com mouse, teclado e cursor
+  só dela. Seu mouse e seu teclado nunca são usados, então você continua trabalhando (por exemplo, com a
+  janela em outro monitor). Ela vê a tela por capturas e aponta com o modelo de visão do Ollama; o
+  navegador de lá usa um perfil separado, sem as suas contas. Teclas como Alt+F4 e Ctrl+Q pedem
+  confirmação por voz, e chamar a frase de ativação cancela a tarefa.
 - **Processamento local**: reconhecimento (whisper.cpp), IA (Ollama) e síntese de voz
   rodam na sua máquina. A pesquisa web e o download inicial dos modelos usam a internet;
   depois de baixados, os modelos de voz funcionam offline.
@@ -48,7 +57,7 @@ copia a AppImage para `~/.local/share/notchly/` e cria o atalho no menu e o iní
 > instalador já cria o atalho no menu.
 
 Opções de linha de comando: `--setup` (todas as configurações), `--quick` (nome e
-idioma), `--demo` (notch e cursor visual sem microfone ou controle real do mouse), `--run` (segundo plano),
+idioma), `--demo` (notch sem microfone), `--run` (segundo plano),
 `--engine` (no terminal, para depurar), `--stop`, `--uninstall`.
 
 Arquivos do usuário:
@@ -64,11 +73,13 @@ Arquivos do usuário:
 - x86_64 com **glibc 2.34+ e libstdc++ do GCC 13.2+**, ou glibc 2.38+.
   Na prática: Ubuntu 24.04+, Debian 13+, Fedora 39+, Arch e derivados.
 - PipeWire (`pw-record`/`pw-play`) ou PulseAudio (`parec`/`paplay`).
+- Área de trabalho da IA: Xephyr (Fedora: `xorg-x11-server-Xephyr`, Ubuntu/Debian: `xserver-xephyr`,
+  Arch: `xorg-server-xephyr`) e um modelo do Ollama com visão (ex.: `qwen3.5:4b`).
 - Python do sistema com GTK4 para o instalador e PyGObject para a bandeja:
   - Fedora: `sudo dnf install python3-gobject gtk4 gtk4-layer-shell`
   - Ubuntu/Debian: `sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-gtk4layershell-1.0`
   - Arch: `sudo pacman -S python-gobject gtk4 gtk4-layer-shell`
-- Notch e cursor visual: `gtk4-layer-shell` e um compositor Wayland com layer-shell
+- Notch: `gtk4-layer-shell` e um compositor Wayland com layer-shell
   (KDE Plasma, Hyprland, Sway…). No GNOME ambos ficam desligados; o resto funciona.
 - [Ollama](https://ollama.com) (o instalador oferece instalar).
 
@@ -81,7 +92,7 @@ Arquivos do usuário:
 | Fim da fala | Silero VAD |
 | Fala → texto | [whisper.cpp](https://github.com/ggml-org/whisper.cpp) |
 | Resposta e ações | Ollama com *tool calling* |
-| Texto → fala | [Piper](https://github.com/OHF-Voice/piper1-gpl) |
+| Texto → fala | [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) (ONNX, padrão) ou [Piper](https://github.com/OHF-Voice/piper1-gpl) |
 | Notch e instalador | GTK4 + gtk4-layer-shell |
 | Bandeja | StatusNotifierItem + DBusMenu via Gio |
 
@@ -113,6 +124,9 @@ src/notchly/engine.py     laço principal: ativação, escuta, Whisper, Ollama, 
 src/notchly/actions.py    ferramentas expostas ao Ollama
 src/notchly/wake.py       detectores (openWakeWord e Vosk)
 src/notchly/audio.py      microfone e saída via PipeWire/PulseAudio
+src/notchly/tts.py        síntese de voz (Supertonic/Piper) frase a frase
+src/notchly/textnorm.py   números, moedas, graus, horas e datas por extenso
+src/notchly/vdesk.py      área de trabalho da IA (Xephyr + XTEST, mouse e teclado próprios)
 src/notchly/notch.py      notch animado (Python do sistema, GTK4)
 src/notchly/tray.py       ícone na bandeja (Python do sistema, Gio)
 src/notchly/setup_wizard.py  instalador e configurações (GTK4)

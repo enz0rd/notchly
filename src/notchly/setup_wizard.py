@@ -92,6 +92,7 @@ UI = {
         "autostart": "Iniciar junto com o sistema",
         "menu": "Adicionar ao menu de aplicativos",
         "commands": "Permitir comandos no terminal (sempre com confirmação por voz)",
+        "computer": "Dar à IA uma área de trabalho própria (janela separada, com mouse e teclado só dela)",
         "notch": "Mostrar o notch animado no topo da tela",
         "notch_missing": "O notch precisa de gtk4-layer-shell no sistema e de um ambiente KDE, Hyprland, Sway ou similar.",
         "old_jarvis": "Desativar o Jarvis antigo que inicia com o sistema ({file})",
@@ -152,6 +153,7 @@ UI = {
         "autostart": "Start with the system",
         "menu": "Add to the application menu",
         "commands": "Allow terminal commands (always confirmed by voice)",
+        "computer": "Give the AI its own desktop (a separate window with its own mouse and keyboard)",
         "notch": "Show the animated notch at the top of the screen",
         "notch_missing": "The notch needs gtk4-layer-shell and a KDE, Hyprland, Sway or similar desktop.",
         "old_jarvis": "Disable the old Jarvis that starts with the system ({file})",
@@ -254,9 +256,17 @@ def ensure_vosk(language, progress=None):
 
 
 def ensure_voice(voice, progress=None):
-    onnx, onnx_json = config.voice_paths(voice["id"])
-    download(voice["json"], onnx_json)
-    download(voice["onnx"], onnx, progress)
+    """Baixa os arquivos da voz. O progresso é contado só nos arquivos grandes."""
+    files = config.voice_files(voice)
+    big = [(url, dest) for url, dest in files if dest.suffix == ".onnx"]
+    for url, dest in files:
+        if (url, dest) not in big:
+            download(url, dest)
+    for i, (url, dest) in enumerate(big):
+        step = None
+        if progress:
+            step = lambda f, i=i: progress((i + f) / len(big))
+        download(url, dest, step)
 
 
 def ollama_get(url, path, timeout=3):
@@ -514,10 +524,11 @@ class Wizard(Gtk.ApplicationWindow):
         self.menu_cb = Gtk.CheckButton(
             label=T["menu"], active=first or (data_home / "applications" / f"{APP_ID}.desktop").exists())
         self.commands_cb = Gtk.CheckButton(label=T["commands"], active=self.cfg["allow_commands"])
+        self.computer_cb = Gtk.CheckButton(label=T["computer"], active=self.cfg.get("computer_control", True))
         has_layer = layer_shell_available()
         self.notch_cb = Gtk.CheckButton(label=T["notch"], active=self.cfg["notch"] and has_layer,
                                         sensitive=has_layer)
-        for widget in (self.autostart_cb, self.menu_cb, self.commands_cb, self.notch_cb):
+        for widget in (self.autostart_cb, self.menu_cb, self.commands_cb, self.computer_cb, self.notch_cb):
             box.append(widget)
         if not has_layer:
             box.append(label(T["notch_missing"], "hint"))
@@ -865,6 +876,7 @@ class Wizard(Gtk.ApplicationWindow):
             "whisper_model": self.whisper_keys[self.whisper_dd.get_selected()],
             "ollama_model": self.model(),
             "allow_commands": self.commands_cb.get_active(),
+            "computer_control": self.computer_cb.get_active(),
             "notch": self.notch_cb.get_active(),
         })
         return cfg
