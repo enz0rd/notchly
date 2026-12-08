@@ -26,7 +26,7 @@ from urllib.parse import parse_qs, quote_plus, unquote, urlparse
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from . import web
+from . import mac, system, web, windows
 from .catalog import GENERIC_APPS
 from .config import clean_env
 
@@ -107,13 +107,32 @@ def normalize(text):
     return re.sub(r"[^a-z0-9 ]+", " ", text).strip()
 
 
+def native():
+    """As ações do sistema fora do Linux (mesmos nomes de funções nos dois)."""
+    return windows if system.WINDOWS else mac
+
+
 def launch(argv):
     subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, start_new_session=True, env=clean_env())
+                     stderr=subprocess.DEVNULL, start_new_session=True, env=clean_env(), **windows.hidden())
+
+
+def open_in_system(target):
+    """Abre um site ou uma pasta no programa padrão do usuário."""
+    target = str(target)
+    if system.LINUX:
+        launch(["xdg-open", target])
+    elif not (target.startswith(("http://", "https://")) or os.path.isdir(target)):
+        # No Windows e no macOS, "abrir" um arquivo pode executá-lo
+        raise ValueError("only web pages and folders can be opened")
+    elif system.WINDOWS:
+        os.startfile(target)
+    else:
+        launch(["open", target])
 
 
 def run(argv, timeout=10):
-    result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+    result = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=timeout,
                             env=clean_env())
     return result.returncode, (result.stdout + result.stderr).strip()
 
@@ -147,6 +166,11 @@ def list_apps():
     global _apps
     if _apps is not None:
         return _apps
+    if not system.LINUX:
+        found = native().list_apps(normalize)
+        if found:       # uma consulta que falhou é tentada de novo na próxima vez
+            _apps = found
+        return found
     apps = {}
     for directory in app_dirs():
         for path in directory.rglob("*.desktop"):
@@ -217,6 +241,10 @@ def find_app(query):
 
 
 def default_browser():
+    if system.MAC:
+        return mac.default_browser()
+    if system.WINDOWS:
+        return windows.default_browser(list_apps())
     if not have("xdg-settings"):
         return ""
     _, out = run(["xdg-settings", "get", "default-web-browser"])
@@ -228,6 +256,9 @@ def open_app(name):
     if app is None:
         return (f"No installed application matching '{name}' was found. "
                 f"If '{name}' is a website, call open_url with its address instead.")
+    if not system.LINUX:
+        opened, error = native().open_application(app["path"])
+        return f"Opened {app['name']}." if opened else f"Could not open {app['name']}: {error}"
     if have("gio"):
         launch(["gio", "launch", app["path"]])
     elif have("gtk-launch"):
@@ -245,6 +276,10 @@ def close_app(name):
     if (confirm or confirm_card) and not _confirm(strings["confirm_close"].format(app=label),
                                                   title=label, kind="close"):
         return "The user did not confirm; nothing was closed."
+    if not system.LINUX:
+        if app is None:
+            return f"No installed application matching '{name}' was found; nothing was closed."
+        return f"Closed {label}." if native().close_application(app) else f"{label} was not running."
     target = app["id"].split(".")[-1] if app else name
     code, _ = run(["pkill", "-i", "-f", target])
     return f"Closed {label}." if code == 0 else f"{label} was not running."
@@ -271,7 +306,14 @@ def open_url(url, browser=None):
         app = find_app(browser)
         if app is None:
             return f"No installed browser matching '{browser}' was found; the site was not opened."
-        if have("gio"):
+        if not system.LINUX:
+            if "WebBrowser" not in app["categories"] or urlparse(url).scheme not in ("http", "https"):
+                return f"{app['name']} is not a known browser; the site was not opened."
+            extra = {"name": app["name"]} if system.WINDOWS else {}
+            opened, error = native().open_application(app["path"], url, **extra)
+            if not opened:
+                return f"Could not open {app['name']}: {error}"
+        elif have("gio"):
             launch(["gio", "launch", app["path"], url])
         elif have("gtk-launch"):
             launch(["gtk-launch", app["id"], url])
@@ -279,7 +321,7 @@ def open_url(url, browser=None):
             return "No launcher tool (gio or gtk-launch) available to choose the browser."
         return f"Opened {host} in {app['name']} on the user's screen.{SCREEN_NOTE}"
 
-    launch(["xdg-open", url])
+    open_in_system(url)
     return f"Opened {host} in the default browser on the user's screen.{SCREEN_NOTE}"
 
 
@@ -384,7 +426,7 @@ def web_search(query, open_browser=False, browser=None):
         if browser:
             opened = open_url(search_url, browser)
         else:
-            launch(["xdg-open", search_url])
+            open_in_system(search_url)
             opened = "Opened the search in the default browser on the user's screen."
     prefix = f"{opened} " if opened else ""
 
@@ -463,6 +505,16 @@ XDG_FOLDERS = {
 
 
 def xdg_user_dir(kind):
+    if system.WINDOWS:
+        found = windows.known_folder(kind)
+        if found and found.is_dir():
+            return found
+    if not system.LINUX:
+        # Nomes em disco no Windows e no macOS são em inglês, seja qual for o idioma
+        names = {"DOWNLOAD": "Downloads", "DOCUMENTS": "Documents", "PICTURES": "Pictures",
+                 "MUSIC": "Music", "VIDEOS": "Movies" if system.MAC else "Videos", "DESKTOP": "Desktop"}
+        folder = HOME / names.get(kind, "")
+        return folder if folder.is_dir() else HOME
     if have("xdg-user-dir"):
         _, out = run(["xdg-user-dir", kind])
         if out:
@@ -485,7 +537,7 @@ def open_folder(path):
     if str(target) in USER_OPENS:
         return f"The folder {target} is already open on the user's screen."
     USER_OPENS.add(str(target))
-    launch(["xdg-open", str(target)])
+    open_in_system(target)
     return (f"Opened folder {target} on the user's screen. To see or change files there yourself, "
             "use read_file and write_file.")
 
@@ -528,7 +580,7 @@ def _user_path(path, must_exist=False):
     resolved = target.resolve()
     if resolved != home and home not in resolved.parents:
         return None, f"{target} is outside the user's home folder; files there are off limits."
-    if any(part.startswith(".") for part in resolved.relative_to(home).parts):
+    if system.private_parts(resolved.relative_to(home).parts):
         return None, f"{target} is in a hidden folder; files there are off limits."
     if must_exist and not resolved.is_file():
         return None, f"The file {target} does not exist."
@@ -630,7 +682,7 @@ def _auto_project_ok(project_dir, validated):
         relative = Path(project_dir).resolve().relative_to(home)
     except (OSError, ValueError):
         return False
-    if any(part.startswith(".") for part in relative.parts):
+    if system.private_parts(relative.parts):
         return False
     return all(not part.startswith(".") for path, _ in validated for part in path.parts)
 
@@ -659,6 +711,11 @@ def _requested_directory(directory):
 
 
 def _open_code_editor(project_dir):
+    if system.WINDOWS:
+        editor = windows.code_editor()
+        if editor:
+            launch([editor, str(project_dir)])
+        return bool(editor)
     for command in ("code", "codium", "code-oss", "zed", "subl", "geany"):
         editor = shutil.which(command)
         if editor:
@@ -667,6 +724,11 @@ def _open_code_editor(project_dir):
                 return True
             except OSError:
                 continue
+    if system.MAC:      # apps instalados não põem o comando no PATH
+        for bundle in mac.EDITORS:
+            app = list_apps().get(bundle)
+            if app and mac.open_application(app["path"], str(project_dir))[0]:
+                return True
     return False
 
 
@@ -752,6 +814,8 @@ def edit_project_files(directory, files, open_in_editor=False):
 
 
 def set_volume(percent=None, change=None, mute=None):
+    if not system.LINUX:
+        return native().set_volume(percent, change, mute)
     if have("wpctl"):
         sink = "@DEFAULT_AUDIO_SINK@"
         if mute is not None:
@@ -782,6 +846,8 @@ def media_control(action):
     method = MPRIS_METHODS.get(action)
     if not method:
         return f"Unknown media action: {action}"
+    if not system.LINUX:
+        return native().media_control(action)
     if have("playerctl"):
         code, out = run(["playerctl", {"play_pause": "play-pause"}.get(action, action)])
         return "Done." if code == 0 else f"Failed: {out[:200]}"
@@ -813,6 +879,9 @@ def take_screenshot():
     folder = xdg_user_dir("PICTURES") / "Screenshots"
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"screenshot-{datetime.now():%Y%m%d-%H%M%S}.png"
+    attached = {"message": "Screenshot captured and attached for visual inspection.", "image_path": str(path)}
+    if not system.LINUX:
+        return native().screenshot(path) or attached
     if have("spectacle"):
         cmd = ["spectacle", "-b", "-n", "-f", "-o", str(path)]
     elif have("gnome-screenshot"):
@@ -824,8 +893,7 @@ def take_screenshot():
     code, out = run(cmd, timeout=20)
     if code != 0:
         return f"Failed: {out[:200]}"
-    return {"message": "Screenshot captured and attached for visual inspection.",
-            "image_path": str(path)}
+    return attached
 
 
 def system_status():
@@ -879,6 +947,8 @@ def show_panel(title, blocks, size=None):
 
 
 def lock_screen():
+    if not system.LINUX:
+        return native().lock_screen()
     code, out = run(["loginctl", "lock-session"])
     return "Screen locked." if code == 0 else f"Failed: {out[:200]}"
 
@@ -901,8 +971,12 @@ def run_command(command, reason=""):
         return "The user did not confirm; the command was not run."
     try:
         # Na pasta pessoal: é onde o modo automático confere os caminhos relativos
-        result = subprocess.run(["bash", "-lc", command], capture_output=True, text=True,
-                                timeout=60, env=clean_env(), cwd=str(HOME))
+        if system.WINDOWS:
+            argv = [windows.POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", windows.UTF8 + command]
+        else:
+            argv = ["bash", "-lc", command]
+        result = subprocess.run(argv, capture_output=True, text=True, errors="replace",
+                                timeout=60, env=clean_env(), cwd=str(HOME), **windows.hidden())
     except subprocess.TimeoutExpired:
         return "The command took longer than 60 seconds and was stopped."
     output = (result.stdout + result.stderr).strip()
@@ -920,7 +994,8 @@ SETTLE = 0.9            # tempo para a tela reagir antes da nova captura
 SCROLL_STEPS = 5
 REPEAT_LIMIT = 3        # mesma ação seguida sem mudar a tela: o modelo travou
 RECENT = []             # [(ação, imagem depois dela)]
-DANGEROUS_KEYS = {"alt+f4", "ctrl+q", "ctrl+w", "ctrl+shift+w", "ctrl+shift+q", "shift+delete", "shift+del"}
+DANGEROUS_KEYS = {"alt+f4", "ctrl+q", "ctrl+w", "ctrl+shift+w", "ctrl+shift+q", "shift+delete", "shift+del",
+                  "cmd+q", "cmd+w", "cmd+shift+w", "meta+q", "meta+w", "command+q", "command+w"}
 
 
 def _point(x, y):
@@ -954,6 +1029,14 @@ def _normalize_keys(keys):
 
 def _launch_virtual(name=None, url=None):
     """Abre um app (ou o navegador com uma URL) dentro da área da IA, com perfil próprio."""
+    if getattr(desktop, "browser_only", False):
+        if url is None:
+            return None, ("Your desktop on this computer only has a web browser: use action=open_url. To open an "
+                          "app for the user, use the open_app tool.")
+        url = url.strip()
+        url = url if re.match(r"^[a-z]+://", url) else "https://" + url
+        desktop.open_url(url)
+        return {"name": "your browser"}, f"Opened your browser at {url}"
     from .vdesk import desktop_exec, isolated_args
 
     if url is not None:
@@ -1001,7 +1084,10 @@ def computer(action, x=None, y=None, text=None, keys=None, direction=None, amoun
 
 def _read_virtual_page(query):
     """Texto da aba do navegador da área da IA pelo DevTools: sem captura nem modelo de visão."""
-    from .vdesk import PROFILE_DIR
+    if not system.LINUX:
+        from .browser_desktop import PROFILE_DIR
+    else:
+        from .vdesk import PROFILE_DIR
     try:
         return web.read_browser_page(PROFILE_DIR, LAST_VIRTUAL_URL.get("url"), query)
     except (web.PageError, OSError, ValueError) as error:
@@ -1183,8 +1269,11 @@ def tools():
               ["title", "text"]),
     ]
     if allow_computer and desktop is not None:
+        limits = ("On this computer your desktop is ONLY a web browser: open_app does not work there and "
+                  "browser shortcuts like ctrl+l do not exist. " if getattr(desktop, "browser_only", False) else "")
         result.append(_tool(
             "computer",
+            limits +
             "Use YOUR OWN desktop: a separate virtual screen with your own mouse and keyboard, shown to the user "
             "in a window. It never touches the user's screen, mouse or keyboard, so use it for tasks you do on "
             "your own (navigate sites, fill forms, use apps). Open things there with action=open_url (url) or "
@@ -1211,7 +1300,7 @@ def tools():
     if allow_commands:
         result.append(_tool(
             "run_command",
-            "Run a bash command on the user's Linux computer only for tasks the other tools don't cover. "
+            f"Run a {'PowerShell' if system.WINDOWS else 'bash'} command on the user's {system.NAME} computer only for tasks the other tools don't cover. "
             "Do not use this to create or edit project code or launch applications. The user confirms by voice "
             "or with a button on screen first (in automatic mode, safe read-only commands and writes inside the "
             "home folder run without asking).",

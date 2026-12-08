@@ -1,9 +1,21 @@
-"""Ponto de entrada do Python embutido: `run.py engine` ou `run.py helper ...`."""
+"""Ponto de entrada do Python embutido: `run.py engine` ou `run.py helper ...`.
+No Windows e no macOS, também `run.py open|setup|start|stop|uninstall` (no Linux isso é o AppRun)."""
 
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+
+def updating(marker, seconds=900):
+    try:
+        recent = time.time() - marker.stat().st_mtime < seconds
+    except OSError:
+        return False
+    marker.unlink(missing_ok=True)
+    return recent
 
 
 def main():
@@ -18,6 +30,32 @@ def main():
     if command == "helper":
         from notchly import helper
         return helper.main(sys.argv[2:])
+    if command == "open":     # atalho do menu: configura na primeira vez ou se já está rodando
+        from notchly import config, launcher, updater
+        if updating(updater.UPDATING) and launcher.running():
+            return 0      # aberto pelo instalador durante uma atualização automática
+        if config.is_configured() and not launcher.running():
+            if sys.platform == "darwin":
+                return launcher.supervise()      # o app aberto continua sendo o dono do processo
+            launcher.start()
+            return 0
+        command, sys.argv[1:] = "setup", []
+    if command == "uninstall":
+        from notchly import launcher, setup_extras
+        launcher.stop()
+        setup_extras.set_autostart(False)
+        return 0
+    if command == "setup":
+        wizard = Path(__file__).resolve().parent / "notchly" / "wizard_qt.py"
+        return subprocess.call([sys.executable, "-s", str(wizard), *sys.argv[2:]])
+    if command in ("run", "start", "stop"):
+        from notchly import launcher
+        if command == "run":
+            return launcher.supervise()
+        if command == "start":
+            launcher.restart()
+            return 0
+        return 0 if launcher.stop() else 1
     print(f"Comando desconhecido: {command}", file=sys.stderr)
     return 2
 

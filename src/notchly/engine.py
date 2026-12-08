@@ -3,9 +3,10 @@ Motor do assistente: frase de ativação -> escuta até você terminar de falar
 -> Whisper -> Ollama (com ferramentas) -> voz (Supertonic/Piper). Mostra o notch no topo.
 """
 
+import _thread
 import contextlib
-import fcntl
 import base64
+import importlib.util
 import json
 import os
 import re
@@ -25,15 +26,20 @@ from urllib.request import Request, urlopen
 
 import numpy as np
 
-from . import actions, audio, config, web
+from . import actions, audio, config, mac, system, web, windows
 from .catalog import DEDICATED_WAKE, LANGUAGES, WHISPER_MODELS, panel_strings, strings_for
 from .panel_blocks import confirm_blocks
 
 APP_ROOT = Path(__file__).resolve().parent.parent          # .../usr/app
-WHISPER_BIN = Path(os.environ.get("NOTCHLY_WHISPER_BIN",
-                                  APP_ROOT.parent / "whisper" / "whisper-cli"))
+# Vem na AppImage, no .msi e no .pkg; instalado pelo .zip, é baixado (ver setup_extras.py)
+WHISPER_BIN = APP_ROOT.parent / "whisper" / ("whisper-cli.exe" if system.WINDOWS else "whisper-cli")
+if system.WINDOWS and not WHISPER_BIN.exists():
+    WHISPER_BIN = config.DATA_DIR / "whisper-bin" / "whisper-cli.exe"
+WHISPER_BIN = Path(os.environ.get("NOTCHLY_WHISPER_BIN", WHISPER_BIN))
 NOTCH_SCRIPT = Path(__file__).resolve().parent / "notch.py"
+NOTCH_QT_SCRIPT = Path(__file__).resolve().parent / "notch_qt.py"
 TRAY_SCRIPT = Path(__file__).resolve().parent / "tray.py"
+TRAY_QT_SCRIPT = Path(__file__).resolve().parent / "tray_qt.py"
 APPDIR = APP_ROOT.parent.parent
 SELF = os.environ.get("NOTCHLY_SELF", str(APPDIR / "AppRun"))
 
@@ -87,7 +93,11 @@ def detected_language(whisper_stderr):
 
 
 def notify(title, body):
-    if shutil.which("notify-send"):
+    if system.MAC:
+        mac.notify(title, body)
+    elif system.WINDOWS:
+        windows.notify(title, body)
+    elif system.LINUX and shutil.which("notify-send"):
         subprocess.Popen(["notify-send", "--app-name=Notchly", "--icon=notchly", title, body],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=config.clean_env())
 
@@ -113,6 +123,19 @@ def find_system_python_with_gtk():
     return None
 
 
+def find_system_python_with_qt():
+    if not system.LINUX:
+        # Windows e macOS levam o PySide6 no mesmo Python do motor
+        return sys.executable if importlib.util.find_spec("PySide6") else None
+    # O Qt do sistema, e não o embutido: o layer-shell-qt só carrega com ele
+    for candidate in ("/usr/bin/python3", shutil.which("python3") or ""):
+        if candidate and os.path.exists(candidate) and subprocess.run(
+                [candidate, "-c", "import PySide6.QtQml, PySide6.QtQuick, PySide6.QtWidgets"],
+                capture_output=True, env=config.clean_env()).returncode == 0:
+            return candidate
+    return None
+
+
 def find_layer_shell_lib():
     try:
         out = subprocess.run(["ldconfig", "-p"], capture_output=True, text=True).stdout
@@ -130,8 +153,9 @@ def find_layer_shell_lib():
 
 class NotchClient:
 
-    def __init__(self, monitor="", name="Notchly", on_event=None):
+    def __init__(self, monitor="", name="Notchly", on_event=None, ui="gtk"):
         self.proc = None
+        self.ui = (os.environ.get("NOTCHLY_UI") or ui) if system.LINUX else "qt"
         self.lock = threading.Lock()
         self.monitor = monitor
         self.name = name
@@ -161,18 +185,29 @@ class NotchClient:
                     log(f"Erro no evento do painel: {error}")
 
     def start(self):
-        python = find_system_python_with_gtk()
-        lib = find_layer_shell_lib()
-        if not python or not lib:
-            log("Notch desativado: falta python3-gobject com GTK4 e gtk4-layer-shell no sistema.")
-            return
         env = config.clean_env()
-        env["LD_PRELOAD"] = lib
+        script = NOTCH_SCRIPT
+        python = find_system_python_with_qt() if self.ui == "qt" else None
+        if python:
+            script = NOTCH_QT_SCRIPT
+        elif not system.LINUX:
+            log("Notch desativado: instale o PySide6.")
+            return
+        else:
+            if self.ui == "qt":
+                log("Notch Qt indisponível (falta PySide6 no sistema); usando o GTK.")
+            python = find_system_python_with_gtk()
+            lib = find_layer_shell_lib()
+            if not python or not lib:
+                log("Notch desativado: falta python3-gobject com GTK4 e gtk4-layer-shell no sistema.")
+                return
+            env["LD_PRELOAD"] = lib
         if self.monitor:
             env["NOTCHLY_NOTCH_MONITOR"] = self.monitor
         try:
-            self.proc = subprocess.Popen([python, "-s", str(NOTCH_SCRIPT)], stdin=subprocess.PIPE,
-                                         stdout=subprocess.PIPE, text=True, bufsize=1, env=env)
+            self.proc = subprocess.Popen([python, "-s", str(script)], stdin=subprocess.PIPE,
+                                         stdout=subprocess.PIPE, text=True, encoding="utf-8",
+                                         bufsize=1, env=env)
             threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
             log("Notch iniciado.")
         except OSError as error:
@@ -225,23 +260,35 @@ def find_system_python_with_gio():
 
 
 class TrayClient:
-    """Ícone na bandeja (tray.py, no Python do sistema). Troca JSON por linha."""
+    """Ícone na bandeja (tray.py ou tray_qt.py, no Python do sistema). Troca JSON por linha."""
 
-    def __init__(self, on_action):
+    def __init__(self, on_action, ui="gtk"):
         self.on_action = on_action
+        self.ui = (os.environ.get("NOTCHLY_UI") or ui) if system.LINUX else "qt"
         self.proc = None
         self.lock = threading.Lock()
 
     def start(self):
-        python = find_system_python_with_gio()
+        script = TRAY_SCRIPT
+        python = find_system_python_with_qt() if self.ui == "qt" else None
+        if python:
+            script = TRAY_QT_SCRIPT
+        elif not system.LINUX:
+            log("Bandeja desativada: instale o PySide6.")
+            return
+        else:
+            if self.ui == "qt":
+                log("Bandeja Qt indisponível (falta PySide6 no sistema); usando a GTK.")
+            python = find_system_python_with_gio()
         if not python:
             log("Bandeja desativada: falta python3-gobject no sistema.")
             return
         env = config.clean_env()
         env["NOTCHLY_ICON_DIR"] = str(APPDIR / "usr" / "share" / "icons")
         try:
-            self.proc = subprocess.Popen([python, "-s", str(TRAY_SCRIPT)], stdin=subprocess.PIPE,
-                                         stdout=subprocess.PIPE, text=True, bufsize=1, env=env)
+            self.proc = subprocess.Popen([python, "-s", str(script)], stdin=subprocess.PIPE,
+                                         stdout=subprocess.PIPE, text=True, encoding="utf-8",
+                                         bufsize=1, env=env)
         except OSError as error:
             log(f"Bandeja indisponível: {error}")
             return
@@ -389,7 +436,8 @@ class Assistant:
         self.name = cfg["name"]
         self.conversation = []
         self.interrupted = False
-        self.notch = NotchClient(cfg.get("notch_monitor", ""), self.name, on_event=self.on_panel_event)
+        self.notch = NotchClient(cfg.get("notch_monitor", ""), self.name, on_event=self.on_panel_event,
+                                 ui=cfg.get("ui", "gtk"))
         self.panel_text = panel_strings(self.language)
         self.pending = {}            # id do card -> PanelAnswer (clique em aprovar/recusar)
         self.mic = audio.Microphone(cfg.get("microphone", ""))
@@ -406,7 +454,13 @@ class Assistant:
         actions.allow_commands = bool(cfg.get("allow_commands", True))
         actions.allow_computer = bool(cfg.get("computer_control", True))
         actions.desktop = None
-        if actions.allow_computer and shutil.which("Xephyr"):
+        if actions.allow_computer and not system.LINUX:
+            from . import browser_desktop
+            if browser_desktop.find_browser():
+                actions.desktop = browser_desktop.BrowserDesktop()
+            else:
+                log("Área de trabalho da IA desativada: instale o Google Chrome, o Chromium, o Brave ou o Edge.")
+        elif actions.allow_computer and shutil.which("Xephyr"):
             from .vdesk import VirtualDesktopClient
             actions.desktop = VirtualDesktopClient()   # só abre a janela na primeira tarefa
         elif actions.allow_computer:
@@ -544,7 +598,7 @@ class Assistant:
             [str(WHISPER_BIN), "-m", str(self.whisper_model), "-f", str(wav_path),
              "-l", language, "-t", str(max(2, (os.cpu_count() or 4) // 2)),
              "-nt", "-otxt", "-of", str(out_base)],
-            capture_output=True, text=True, env=self.whisper_env)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", env=self.whisper_env)
 
     # ---------- voz ----------
 
@@ -768,7 +822,7 @@ class Assistant:
 
     def system_prompt(self):
         return (
-            f"You are {self.name}, a personal voice assistant running locally on the user's Linux computer.\n"
+            f"You are {self.name}, a personal voice assistant running locally on the user's {system.NAME} computer.\n"
             f"Reply in {self.lang['prompt_name']} by default, whatever language the tools return. If the user "
             "talks to you in another language, or asks you to speak or answer in another language, reply in "
             f"that language instead ({', '.join(l['prompt_name'] for l in LANGUAGES.values())} are supported) "
@@ -805,6 +859,8 @@ class Assistant:
                 "human verification, do not try to solve it: stop and tell the user.\n"
                 if actions.allow_computer and actions.desktop is not None else ""
             )
+            + ("Your desktop on this computer is only a web browser: you cannot use other apps there.\n"
+               if getattr(actions.desktop, "browser_only", False) else "")
             + "To see what is on the user's own screen, call take_screenshot and inspect its attached image.\n" +
             "Open things on the user's screen (open_url, or web_search with open_browser=true and the browser "
             "they named) only when they ask to see it, and only once per request: you cannot read pages opened "
@@ -1127,7 +1183,7 @@ class Assistant:
                     "Your tools come from Notchly's MCP server (their names start with mcp__notchly__). Your "
                     "replies are spoken aloud: keep them short and never use markdown, lists or emojis.")
         return (
-            f"You are {self.name}, a personal voice assistant on the user's Linux computer. Your replies are "
+            f"You are {self.name}, a personal voice assistant on the user's {system.NAME} computer. Your replies are "
             "spoken aloud by a speech synthesizer.\n"
             f"Reply in {self.lang['prompt_name']} by default. If the user talks to you in another language, or "
             "asks you to speak another language, reply in that language instead "
@@ -1297,7 +1353,8 @@ class Assistant:
             if self.settings_proc and self.settings_proc.poll() is None:
                 return  # janela já aberta
             flag = "--quick" if action == "quick_settings" else "--setup"
-            self.settings_proc = subprocess.Popen([SELF, flag], start_new_session=True,
+            command = [SELF] if system.LINUX else [sys.executable, "-s", str(APP_ROOT / "run.py"), "setup"]
+            self.settings_proc = subprocess.Popen(command + [flag], **system.new_group(),
                                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         elif action == "auto_mode_on":
             threading.Thread(target=self.ask_auto_mode, daemon=True).start()
@@ -1371,7 +1428,7 @@ class Assistant:
         self.settings_proc = None
         if self.cfg.get("notch", True):
             self.notch.start()
-        self.tray = TrayClient(self.on_tray_action)
+        self.tray = TrayClient(self.on_tray_action, ui=self.cfg.get("ui", "gtk"))
         self.tray.start()
         self.tray_state()
         self.mic.start()
@@ -1424,12 +1481,22 @@ class Assistant:
             shutil.rmtree(self.tmp, ignore_errors=True)
 
 
+def watch_stop(path, interval=0.5):
+    """O "parar" do Windows: quando o arquivo aparece, encerra como um Ctrl+C (limpando tudo)."""
+    while not path.exists():
+        time.sleep(interval)
+    log("Pedido para encerrar.")
+    _thread.interrupt_main()
+
+
 def main():
+    if system.WINDOWS:   # saída redirecionada para o log usaria cp1252
+        for stream in (sys.stdout, sys.stderr):
+            if stream is not None:
+                stream.reconfigure(encoding="utf-8", errors="replace")
     config.STATE_DIR.mkdir(parents=True, exist_ok=True)
-    lock = open(config.STATE_DIR / "engine.lock", "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+    lock = system.lock_instance(config.STATE_DIR / "engine.lock")
+    if lock is None:
         log("O assistente já está rodando.")
         return 3
     if not config.is_configured():
@@ -1439,6 +1506,9 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     pid_file = config.STATE_DIR / "engine.pid"
     pid_file.write_text(str(os.getpid()))
+    if not system.LINUX:
+        from .launcher import STOP_FILE
+        threading.Thread(target=watch_stop, args=(STOP_FILE,), daemon=True).start()
     assistant = Assistant(config.load())
     try:
         assistant.run()
@@ -1446,6 +1516,10 @@ def main():
         return 130
     finally:
         pid_file.unlink(missing_ok=True)
+    if system.WINDOWS and getattr(assistant, "update_ready", None):
+        from . import updater
+        updater.start_msi_update()    # ele reabre o Notchly depois; aqui é uma saída normal
+        return 0
     # 75: versão nova instalada; o AppRun abre a versão nova
     return UPDATE_EXIT if getattr(assistant, "update_ready", None) else 0
 

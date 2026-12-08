@@ -13,6 +13,8 @@ import re
 import shlex
 from pathlib import Path
 
+from . import system
+
 READ = {
     "ls", "cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "wc", "du", "df", "free",
     "uptime", "uname", "whoami", "id", "groups", "hostname", "hostnamectl", "date", "cal", "pwd", "echo",
@@ -26,6 +28,7 @@ READ = {
     "inxi", "fastfetch", "neofetch", "lsof", "vmstat", "iostat", "w", "who", "last", "env", "tac", "rev",
 }
 WRITE = {"mkdir", "touch", "cp", "mv", "tee", "ln"}
+MAC_READ = {"sw_vers", "vm_stat", "system_profiler", "mdfind", "mdls", "diskutil", "pmset", "defaults", "brew"}
 
 # Subcomandos/opções que tornam um comando de leitura perigoso
 SUBCOMMANDS = {
@@ -44,6 +47,10 @@ SUBCOMMANDS = {
     "pip3": {"list", "show", "freeze", "--version"},
     "ip": {"a", "addr", "address", "r", "route", "link", "-br", "-4", "-6", "-c", "-s"},
     "mount": set(),       # só sem argumentos (listar)
+    "diskutil": {"list", "info"},
+    "pmset": {"-g"},
+    "defaults": {"read", "domains"},
+    "brew": {"list", "info", "search", "outdated"},
 }
 BAD_OPTIONS = {
     "find": {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"},
@@ -79,7 +86,7 @@ def _inside_home(raw, home):
         relative = resolved.relative_to(home.resolve())
     except (OSError, ValueError):
         return False
-    return not any(part.startswith(".") for part in relative.parts)
+    return not system.private_parts(relative.parts)
 
 
 def _join_redirections(tokens):
@@ -135,12 +142,41 @@ def _redirections(words, home):
     return rest, None
 
 
+# PowerShell: no modo automático só passa leitura. Nada é gravado sem perguntar
+WINDOWS_READ = {
+    "get-childitem", "gci", "ls", "dir", "get-content", "gc", "cat", "type", "get-item", "test-path",
+    "get-location", "pwd", "get-process", "ps", "get-service", "get-date", "get-volume", "get-psdrive",
+    "get-computerinfo", "get-filehash", "select-object", "select", "sort-object", "sort", "measure-object",
+    "format-table", "ft", "format-list", "fl", "select-string", "sls", "findstr", "write-output", "echo",
+    "whoami", "hostname", "systeminfo", "tasklist", "where.exe", "tree",
+}
+# Sem variáveis, subexpressões, blocos, redirecionamentos nem vários comandos
+WINDOWS_UNSAFE = re.compile(r"[`$(){};&<>@\n\r]|--%|\\\\|//")       # \\ e //: pastas de rede
+
+
+def _classify_powershell(command):
+    if WINDOWS_UNSAFE.search(command):
+        return "ask", "uses features that cannot be checked (variables, subexpressions, redirection, network)"
+    for part in command.split("|"):
+        words = part.split()
+        if not words or words[0].lower() not in WINDOWS_READ:
+            return "ask", f"{words[0] if words else 'this'} is not on the list of safe commands"
+        for word in words[1:]:
+            lower = word.lower()
+            # consultar outro computador envia as credenciais do usuário
+            if lower.startswith(("-comp", "-cn")) or lower in ("/s", "/u", "/p"):
+                return "ask", f"{words[0]} on another computer"
+    return "read", ""
+
+
 def classify(command, home=None):
     """('read' | 'write' | 'ask', motivo). Só 'read' e 'write' rodam sem confirmação."""
     home = Path(home or Path.home())
     command = (command or "").strip()
     if not command:
         return "ask", "empty command"
+    if system.WINDOWS:
+        return _classify_powershell(command)
     if UNSAFE_CHARS.search(command):
         return "ask", "uses shell features that cannot be checked (substitution, subshell, background…)"
     if re.search(r"(?:^|\s)(?:sudo|su|doas|pkexec|run0)(?:\s|$)", command):
@@ -170,7 +206,7 @@ def classify(command, home=None):
         args = words[1:]
         if "/" in words[0] and not words[0].startswith(("/usr/bin/", "/bin/")):
             return "ask", f"runs a program by path ({words[0]})"
-        if program in READ:
+        if program in READ or (system.MAC and program in MAC_READ):
             bad = BAD_OPTIONS.get(program, set())
             if bad is None and args:
                 return "ask", f"{program} with arguments"
@@ -178,7 +214,7 @@ def classify(command, home=None):
                 return "ask", f"{program} with an option that changes things"
             allowed = SUBCOMMANDS.get(program)
             if allowed is not None:
-                options = [a for a in args if not a.startswith("-") or program in ("rpm", "dpkg", "pacman")]
+                options = [a for a in args if not a.startswith("-") or program in ("rpm", "dpkg", "pacman", "pmset")]
                 first = options[0] if options else (args[0] if args else "")
                 if program == "mount":
                     if args:

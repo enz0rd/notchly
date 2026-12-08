@@ -2,6 +2,8 @@
 Entrada e saída de áudio pelos utilitários do PipeWire (pw-record / pw-play),
 com alternativa no PulseAudio (parec / paplay). Assim a AppImage não precisa
 embutir PortAudio nem bibliotecas de áudio.
+
+Fora do Linux o áudio passa pelo PortAudio (ver audio_portable.py).
 """
 
 import json
@@ -13,14 +15,20 @@ import time
 
 import numpy as np
 
+from . import system
 from .config import clean_env
 
 RATE = 16000
 FRAME = 1280  # 80 ms: o tamanho que o openWakeWord espera
+STALL_SECONDS = 4      # PortAudio: sem nenhum quadro por tanto tempo, reabre o microfone
+SILENCE_SECONDS = 20   # só zeros por tanto tempo: sem permissão ou no mudo
 
 
 def list_microphones():
     """[(node.name, descrição)] das fontes de áudio do PipeWire."""
+    if not system.LINUX:
+        from . import audio_portable
+        return audio_portable.list_microphones()
     if not shutil.which("pw-dump"):
         return []
     try:
@@ -45,6 +53,8 @@ class Microphone:
         self.queue = queue.Queue(maxsize=200)
         self.proc = None
         self.thread = None
+        self.last_frame = self.last_sound = 0.0
+        self.reopened = self.warned = False
 
     def command(self):
         if shutil.which("pw-record"):
@@ -60,6 +70,11 @@ class Microphone:
         raise RuntimeError("Nem pw-record nem parec encontrados (PipeWire/PulseAudio).")
 
     def start(self):
+        if not system.LINUX:
+            from . import audio_portable
+            self.last_frame = self.last_sound = time.monotonic()
+            self.proc = audio_portable.capture(self.target, RATE, FRAME, self._put)
+            return
         self.proc = subprocess.Popen(
             self.command(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             env=clean_env(),
@@ -74,18 +89,30 @@ class Microphone:
             data = stream.read(size)
             if not data or len(data) < size:
                 break
-            frame = np.frombuffer(data, dtype=np.int16).copy()
-            try:
-                self.queue.put_nowait(frame)
-            except queue.Full:
-                try:
-                    self.queue.get_nowait()
-                except queue.Empty:
-                    pass
+            self._put(np.frombuffer(data, dtype=np.int16).copy())
         self.queue.put(None)  # sinaliza fim da captura
+
+    def _put(self, frame):
+        """Guarda o quadro; com a fila cheia, abre espaço. None = captura acabou."""
+        if frame is not None:
+            self.last_frame = time.monotonic()
+            self.reopened = False
+            if frame.any():
+                self.last_sound, self.warned = self.last_frame, False
+        try:
+            self.queue.put_nowait(frame)
+        except queue.Full:
+            try:
+                self.queue.get_nowait()
+            except queue.Empty:
+                pass
+            if frame is None:
+                self.queue.put(None)
 
     def get(self, timeout=0.5):
         """Próximo quadro, ou None em timeout. Levanta erro se a captura morrer."""
+        if not system.LINUX and self.proc:
+            self._watch()
         try:
             frame = self.queue.get(timeout=timeout)
         except queue.Empty:
@@ -93,6 +120,23 @@ class Microphone:
         if frame is None:
             raise RuntimeError("A captura do microfone terminou inesperadamente.")
         return frame
+
+    def _watch(self):
+        """PortAudio pode parar de entregar áudio sem avisar (visto com microfone USB numa VM):
+        sem isto, quem espera o fim da fala fica esperando para sempre."""
+        now = time.monotonic()
+        if now - self.last_frame > STALL_SECONDS:
+            if self.reopened:
+                raise RuntimeError("O microfone parou de enviar áudio.")
+            print("[microfone] sem áudio; reabrindo.", flush=True)
+            self.stop()
+            self.queue = queue.Queue(maxsize=200)    # a antiga recebeu o aviso de fim
+            self.start()
+            self.reopened = True
+        elif now - self.last_sound > SILENCE_SECONDS and not self.warned:
+            self.warned = True
+            print("[microfone] só chega silêncio absoluto: confira a permissão do microfone nos ajustes "
+                  "do sistema e se o aparelho não está no mudo.", flush=True)
 
     def clear(self):
         while True:
@@ -132,7 +176,9 @@ def play_stream(chunks, rate, stop_event=None, on_chunk=None):
     e não há estalos entre eles. O envio é cadenciado em tempo real para que
     on_chunk (nível do notch) e a interrupção acompanhem o que está tocando.
     """
-    if shutil.which("pw-play"):
+    if not system.LINUX:
+        cmd = None      # PortAudio, sem processo de saída
+    elif shutil.which("pw-play"):
         cmd = ["pw-play", "--raw", "--rate", str(rate), "--channels", "1", "--format", "f32", "-"]
     elif shutil.which("paplay"):
         cmd = ["paplay", "--raw", f"--rate={rate}", "--channels=1", "--format=float32le"]
@@ -151,7 +197,10 @@ def play_stream(chunks, rate, stop_event=None, on_chunk=None):
             if stopped():
                 break
             audio = np.clip(np.asarray(audio, dtype=np.float32).reshape(-1), -1.0, 1.0)
-            if proc is None:
+            if proc is None and cmd is None:
+                from . import audio_portable
+                proc = audio_portable.Player(rate)
+            elif proc is None:
                 proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                         env=clean_env())
             for offset in range(0, len(audio), block):

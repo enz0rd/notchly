@@ -6,12 +6,17 @@ Atualização automática pelas releases do GitHub.
 - Pacote .deb/.rpm (em /opt/notchly): baixa e confere o pacote e pede a senha
   pelo diálogo do sistema (pkexec) para instalar. Se o usuário recusar, essa
   versão não é oferecida de novo.
+- macOS (/Applications/Notchly.app): o mesmo com o .pkg, com a senha pedida
+  pelo diálogo do macOS.
+- Windows (instalado pelo .msi): baixa o .msi; quando o assistente fica livre, ele
+  sai e deixa um processo à parte instalando e abrindo o Notchly de novo.
 - Rodando do código-fonte (sem arquivo VERSION): não faz nada.
 """
 
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -19,7 +24,7 @@ import threading
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-from . import config
+from . import config, system, windows
 
 REPO = "enz0rd/notchly"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -29,6 +34,8 @@ CHECK_EVERY = 6 * 3600       # s entre verificações
 MAX_BYTES = 1_000_000_000
 APPIMAGE_ASSET = "Notchly-x86_64.AppImage"
 PACKAGE_DIR = Path("/opt/notchly")
+MAC_APP = Path("/Applications/Notchly.app")
+UPDATING = config.STATE_DIR / "updating"   # o instalador do macOS reabre o app: não é para configurar
 STATE = config.STATE_DIR / "update.json"   # {"declined": "0.3.0", "installed": "0.3.0"}
 
 
@@ -49,7 +56,11 @@ def parse(version):
 
 
 def install_kind():
-    """("appimage", caminho) | ("deb", None) | ("rpm", None) | (None, None)."""
+    """("appimage", caminho) | ("deb"|"rpm"|"pkg"|"msi", None) | (None, None)."""
+    if system.WINDOWS:
+        return ("msi", None) if installed_by_msi() else (None, None)
+    if system.MAC:
+        return ("pkg", None) if system.app_bundle() == MAC_APP else (None, None)
     appimage = os.environ.get("APPIMAGE")
     if appimage and appimage.endswith(".AppImage"):
         path = Path(appimage)
@@ -66,10 +77,29 @@ def install_kind():
     return None, None
 
 
+def installed_by_msi():
+    """O .msi instala em Arquivos de Programas\\Notchly\\app\\notchly."""
+    folder = os.environ.get("ProgramW6432") or os.environ.get("ProgramFiles")
+    return bool(folder) and Path(__file__).resolve().parents[2] == Path(folder).resolve() / "Notchly"
+
+
 def latest_release():
     request = Request(API, headers={"Accept": "application/vnd.github+json", "User-Agent": "Notchly-updater"})
     with urlopen(request, timeout=20) as response:
         return json.load(response)
+
+
+def mac_arch():
+    """O pacote certo para este Mac. No Rosetta o programa se vê como x86_64: quem instalou
+    o de Intel num Apple Silicon passa para o nativo na atualização."""
+    if platform.machine() == "arm64":
+        return "arm64"
+    try:
+        translated = subprocess.run(["/usr/sbin/sysctl", "-n", "sysctl.proc_translated"],
+                                    capture_output=True, text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        translated = ""
+    return "arm64" if translated == "1" else "intel"
 
 
 def pick_asset(release, kind):
@@ -77,7 +107,9 @@ def pick_asset(release, kind):
         name = asset.get("name", "")
         if (kind == "appimage" and name == APPIMAGE_ASSET
                 or kind == "deb" and name.startswith("notchly_") and name.endswith("_amd64.deb")
-                or kind == "rpm" and name.startswith("notchly-") and name.endswith(".x86_64.rpm")):
+                or kind == "rpm" and name.startswith("notchly-") and name.endswith(".x86_64.rpm")
+                or kind == "pkg" and name.startswith("Notchly-") and name.endswith(f"-macos-{mac_arch()}.pkg")
+                or kind == "msi" and name.startswith("Notchly-") and name.endswith("-x64.msi")):
             return asset
     return None
 
@@ -161,8 +193,50 @@ def install_package(asset, kind):
         package.unlink(missing_ok=True)
 
 
+def install_mac_package(asset):
+    folder = config.STATE_DIR / "updates"
+    folder.mkdir(parents=True, exist_ok=True)
+    package = download(asset, folder / asset["name"])
+    UPDATING.touch()
+    try:
+        # O caminho vai como argumento, nunca dentro do texto do script
+        return subprocess.run(
+            ["/usr/bin/osascript", "-e", "on run argv",
+             "-e", 'do shell script "/usr/sbin/installer -pkg " & quoted form of (item 1 of argv) '
+                   '& " -target /" with administrator privileges',
+             "-e", "end run", str(package)], capture_output=True, env=config.clean_env()).returncode == 0
+    finally:
+        package.unlink(missing_ok=True)
+
+
+MSI_SCRIPT = ("Start-Process msiexec.exe -ArgumentList ('/i \"' + $env:NOTCHLY_MSI + '\" /passive /norestart') "
+              "-Wait; Start-Process $env:NOTCHLY_PYTHON -ArgumentList ('-s -E \"' + $env:NOTCHLY_RUN + '\" start')")
+
+
+def download_msi(asset):
+    folder = config.STATE_DIR / "updates"
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.glob("*.msi"):
+        old.unlink(missing_ok=True)
+    return download(asset, folder / asset["name"])
+
+
+def start_msi_update():
+    """Chamado pelo motor na saída: instala o .msi baixado, num processo que continua sozinho."""
+    from . import launcher
+    package = next((config.STATE_DIR / "updates").glob("*.msi"), None)
+    if package is None:
+        return
+    subprocess.Popen(
+        [windows.POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", MSI_SCRIPT],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        env={**config.clean_env(), "NOTCHLY_MSI": str(package), "NOTCHLY_RUN": str(launcher.RUN_PY),
+             "NOTCHLY_PYTHON": launcher.python(windowless=True)},
+        creationflags=windows.NO_WINDOW | 0x200)      # CREATE_NEW_PROCESS_GROUP
+
+
 def check_and_install(log=print):
-    """Uma verificação. Devolve a versão instalada (precisa reiniciar) ou None."""
+    """Uma verificação. Devolve a versão instalada (no Windows, pronta para instalar) ou None."""
     current = current_version()
     kind, target = install_kind()
     if not current or not kind:
@@ -175,6 +249,14 @@ def check_and_install(log=print):
     if asset is None:
         log(f"Atualização {latest} não tem arquivo para esta instalação ({kind}).")
         return None
+    if kind == "msi":
+        if load_state().get("declined") == latest:
+            return None
+        log(f"Atualização: baixando o instalador da versão {latest}…")
+        # Se a instalação for recusada, esta versão não é oferecida de novo
+        download_msi(asset)
+        save_state(declined=latest, installed=latest)
+        return latest
     if kind == "appimage":
         log(f"Atualização: baixando a versão {latest}…")
         install_appimage(asset, target)
@@ -182,7 +264,7 @@ def check_and_install(log=print):
         if load_state().get("declined") == latest:
             return None
         log(f"Atualização: baixando o pacote da versão {latest}…")
-        if not install_package(asset, kind):
+        if not (install_mac_package(asset) if kind == "pkg" else install_package(asset, kind)):
             save_state(declined=latest)
             log(f"Atualização {latest} não foi instalada (senha recusada ou erro do gerenciador de pacotes).")
             return None

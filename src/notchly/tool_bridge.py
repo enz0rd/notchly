@@ -2,7 +2,8 @@
 Ferramentas do Notchly para o Claude Code, via MCP.
 
 O Claude Code abre o servidor MCP (`run.py mcp`, processo filho dele), que só
-repassa as chamadas para o motor do Notchly por um socket Unix. As ferramentas
+repassa as chamadas para o motor do Notchly por um socket Unix (no Windows, que
+não o tem no Python, por TCP só em 127.0.0.1). As ferramentas
 rodam no motor, com as mesmas regras do modo local: confirmação por voz para
 comandos e teclas perigosas, área de trabalho própria da IA, passos embaixo do
 notch. O socket fica numa pasta só do usuário (0600) e exige um token aleatório
@@ -25,6 +26,17 @@ SERVER_NAME = "notchly"
 TOOL_PREFIX = f"mcp__{SERVER_NAME}__"
 PROTOCOL_VERSION = "2025-06-18"
 MAX_LINE = 64 * 1024 * 1024
+UNIX = hasattr(socket, "AF_UNIX")
+
+
+def _connect(address):
+    """Socket ligado a "tcp:host:porta" ou ao caminho de um socket Unix."""
+    if address.startswith("tcp:"):
+        _, host, port = address.split(":")
+        return socket.create_connection((host, int(port)))
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.connect(address)
+    return sock
 
 
 # ==========================================
@@ -44,9 +56,15 @@ class BridgeServer:
         folder.chmod(0o700)
         self.path = folder / f"tools-{os.getpid()}.sock"
         self.path.unlink(missing_ok=True)
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.bind(str(self.path))
-        self.path.chmod(0o600)
+        if UNIX:
+            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.sock.bind(str(self.path))
+            self.path.chmod(0o600)
+            self.address = str(self.path)
+        else:
+            self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            self.sock.bind(("127.0.0.1", 0))    # qualquer um conecta; o token é que autoriza
+            self.address = f"tcp:127.0.0.1:{self.sock.getsockname()[1]}"
         self.sock.listen(4)
         self.closed = False
         threading.Thread(target=self._accept, daemon=True).start()
@@ -56,7 +74,7 @@ class BridgeServer:
         target = self.path.with_suffix(".json")
         data = {"mcpServers": {SERVER_NAME: {
             "type": "stdio", "command": python, "args": ["-s", "-E", str(run_script), "mcp"],
-            "env": {"NOTCHLY_BRIDGE": str(self.path), "NOTCHLY_BRIDGE_TOKEN": self.token}}}}
+            "env": {"NOTCHLY_BRIDGE": self.address, "NOTCHLY_BRIDGE_TOKEN": self.token}}}}
         fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as file:
             json.dump(data, file)
@@ -118,8 +136,7 @@ def tool_result(output):
 
 class _Bridge:
     def __init__(self, path, token):
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.connect(path)
+        self.sock = _connect(path)
         self.reader = self.sock.makefile("rb")
         self.token = token
 
@@ -185,6 +202,9 @@ def handle(message, bridge):
 def serve_mcp(stdin=None, stdout=None):
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
+    for stream in (stdin, stdout):     # JSON-RPC é UTF-8; o padrão do Windows não é
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     bridge = _Bridge(os.environ["NOTCHLY_BRIDGE"], os.environ["NOTCHLY_BRIDGE_TOKEN"])
     for line in stdin:
         if not line.strip():

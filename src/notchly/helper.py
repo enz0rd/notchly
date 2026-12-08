@@ -28,6 +28,8 @@ def preview_voice(voice_id, text, language=None):
 
 
 def main(args):
+    if hasattr(sys.stdout, "reconfigure"):     # o instalador lê UTF-8
+        sys.stdout.reconfigure(encoding="utf-8")
     try:
         if args[:1] == ["check-words"]:
             result = check_words(args[1], args[2])

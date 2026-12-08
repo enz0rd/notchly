@@ -1,0 +1,39 @@
+Notchly para Windows: versão de TESTE. Nunca rodou num Windows de verdade.
+
+PRECISA DE
+  - Windows 10 ou 11 de 64 bits (x64)
+  - Python 3.12, 3.13 ou 3.14 x64: https://www.python.org/downloads/windows/
+  - Microsoft Visual C++ Redistributable x64: https://aka.ms/vs/17/release/vc_redist.x64.exe
+  - Ollama: https://ollama.com/download (ou o Claude Code instalado pelo instalador nativo)
+  - Microfone e som funcionando na VM
+  - Alguns GB livres: bibliotecas, voz, transcrição e o modelo do Ollama
+
+COMO TESTAR
+  1. Extraia a pasta num lugar definitivo (o início automático guarda o caminho).
+  2. Dois cliques em instalar.bat. Ele instala as bibliotecas e abre o instalador.
+  3. Vá até o fim do instalador. Ele baixa os modelos e inicia o assistente.
+  4. Diga "hey jarvis".
+
+  configurar.bat  abre o instalador de novo
+  iniciar.bat     inicia (ou reinicia) o assistente
+  parar.bat       encerra
+  log.bat         abre o log
+
+  Se algo falhar, mande o arquivo que o log.bat abre.
+
+DIFERENÇAS EM RELAÇÃO AO LINUX
+  - A área de trabalho da IA é um navegador separado (Edge ou Chrome): apps não abrem nele.
+  - No modo automático, só comandos de leitura do PowerShell rodam sem perguntar.
+  - Fechar um programa é como clicar no X: ele pode perguntar se quer salvar.
+  - Atualização automática e atalho no menu Iniciar só na instalação pelo .msi.
+
+PARA REMOVER
+  Rode configurar.bat e desligue o início com o sistema, rode parar.bat e apague
+  esta pasta. Modelos e configuração ficam em %LOCALAPPDATA%\notchly e %APPDATA%\notchly.
+
+O QUE OBSERVAR
+  - O instalador chega ao fim? Em que passo falha?
+  - O medidor do microfone mexe e o "Ouvir" da voz toca?
+  - O notch aparece no topo e o clique passa através dele?
+  - No painel, os botões respondem e o resto da tela continua clicável?
+  - O ícone da bandeja aparece? "Sair" encerra o assistente?

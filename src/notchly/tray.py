@@ -21,24 +21,11 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
+from tray_core import DEFAULT_STATE, action_for, menu, status_line, title, update_state  # noqa: E402
+
 ICON_NAME = "notchly"
 ICON_DIR = os.environ.get("NOTCHLY_ICON_DIR",
                           str(Path(__file__).resolve().parents[3] / "usr" / "share" / "icons"))
-
-TEXT = {
-    "pt": {"listening": "{name} está ouvindo — diga “{phrase}”", "paused": "{name} está pausado",
-           "pause": "Pausar escuta", "resume": "Retomar escuta",
-           "quick": "Alterar nome e idioma…", "settings": "Todas as configurações…", "quit": "Sair",
-           "auto": "Modo automático (comandos seguros sem perguntar)"},
-    "en": {"listening": "{name} is listening — say “{phrase}”", "paused": "{name} is paused",
-           "pause": "Pause listening", "resume": "Resume listening",
-           "quick": "Change name and language…", "settings": "All settings…", "quit": "Quit",
-           "auto": "Automatic mode (safe commands without asking)"},
-    "es": {"listening": "{name} está escuchando — di “{phrase}”", "paused": "{name} está en pausa",
-           "pause": "Pausar", "resume": "Reanudar",
-           "quick": "Cambiar nombre e idioma…", "settings": "Todos los ajustes…", "quit": "Salir",
-           "auto": "Modo automático (comandos seguros sin preguntar)"},
-}
 
 SNI_XML = """
 <node>
@@ -117,9 +104,6 @@ MENU_XML = """
 </node>
 """
 
-ID_STATUS, ID_SEP1, ID_TOGGLE, ID_QUICK, ID_SETTINGS, ID_SEP2, ID_QUIT, ID_AUTO = range(1, 9)
-
-
 def send(action):
     print(json.dumps({"action": action}), flush=True)
 
@@ -127,7 +111,7 @@ def send(action):
 class Tray:
 
     def __init__(self):
-        self.state = {"name": "Notchly", "phrase": "", "paused": False, "lang": "pt-BR", "auto": False}
+        self.state = dict(DEFAULT_STATE)
         self.revision = 1
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
         self.service = f"org.kde.StatusNotifierItem-{os.getpid()}-1"
@@ -141,15 +125,6 @@ class Tray:
         # Registra no "watcher" da bandeja; se ele reiniciar (ex.: plasmashell), registra de novo
         Gio.bus_watch_name_on_connection(self.bus, "org.kde.StatusNotifierWatcher",
                                          Gio.BusNameWatcherFlags.NONE, self.register, None)
-
-    # ---------- textos ----------
-
-    def text(self):
-        return TEXT.get(self.state["lang"].split("-")[0], TEXT["en"])
-
-    def status_line(self):
-        key = "paused" if self.state["paused"] else "listening"
-        return self.text()[key].format(name=self.state["name"], phrase=self.state["phrase"])
 
     # ---------- StatusNotifierItem ----------
 
@@ -166,13 +141,13 @@ class Tray:
         values = {
             "Category": GLib.Variant("s", "ApplicationStatus"),
             "Id": GLib.Variant("s", "notchly"),
-            "Title": GLib.Variant("s", f"Notchly — {self.state['name']}"),
+            "Title": GLib.Variant("s", title(self.state)),
             "Status": GLib.Variant("s", "Active"),
             "IconName": GLib.Variant("s", ICON_NAME),
             "IconThemePath": GLib.Variant("s", ICON_DIR),
             "AttentionIconName": GLib.Variant("s", ICON_NAME),
-            "ToolTip": GLib.Variant("(sa(iiay)ss)", (ICON_NAME, [], f"Notchly — {self.state['name']}",
-                                                     self.status_line())),
+            "ToolTip": GLib.Variant("(sa(iiay)ss)", (ICON_NAME, [], title(self.state),
+                                                     status_line(self.state))),
             "ItemIsMenu": GLib.Variant("b", False),
             "Menu": GLib.Variant("o", "/MenuBar"),
         }
@@ -186,24 +161,22 @@ class Tray:
     # ---------- DBusMenu ----------
 
     def items(self):
-        t = self.text()
-        return [
-            (ID_STATUS, {"label": GLib.Variant("s", self.status_line()), "enabled": GLib.Variant("b", False)}),
-            (ID_SEP1, {"type": GLib.Variant("s", "separator")}),
-            (ID_TOGGLE, {"label": GLib.Variant("s", t["resume"] if self.state["paused"] else t["pause"]),
-                         "icon-name": GLib.Variant("s", "media-playback-start" if self.state["paused"]
-                                                   else "media-playback-pause")}),
-            (ID_AUTO, {"label": GLib.Variant("s", t.get("auto", TEXT["en"]["auto"])),
-                       "toggle-type": GLib.Variant("s", "checkmark"),
-                       "toggle-state": GLib.Variant("i", 1 if self.state["auto"] else 0)}),
-            (ID_QUICK, {"label": GLib.Variant("s", t["quick"]),
-                        "icon-name": GLib.Variant("s", "preferences-desktop-locale")}),
-            (ID_SETTINGS, {"label": GLib.Variant("s", t["settings"]),
-                           "icon-name": GLib.Variant("s", "configure")}),
-            (ID_SEP2, {"type": GLib.Variant("s", "separator")}),
-            (ID_QUIT, {"label": GLib.Variant("s", t["quit"]),
-                       "icon-name": GLib.Variant("s", "application-exit")}),
-        ]
+        """(id, propriedades) do DBusMenu; o id é a posição no menu."""
+        result = []
+        for item_id, item in enumerate(menu(self.state), 1):
+            if item is None:
+                result.append((item_id, {"type": GLib.Variant("s", "separator")}))
+                continue
+            props = {"label": GLib.Variant("s", item["label"])}
+            if not item.get("enabled", True):
+                props["enabled"] = GLib.Variant("b", False)
+            if "icon" in item:
+                props["icon-name"] = GLib.Variant("s", item["icon"])
+            if "checked" in item:
+                props["toggle-type"] = GLib.Variant("s", "checkmark")
+                props["toggle-state"] = GLib.Variant("i", 1 if item["checked"] else 0)
+            result.append((item_id, props))
+        return result
 
     def layout(self):
         children = [GLib.Variant("(ia{sv}av)", (item_id, props, [])) for item_id, props in self.items()]
@@ -247,22 +220,16 @@ class Tray:
             invocation.return_value(None)
 
     def clicked(self, item_id):
-        if item_id == ID_TOGGLE:
-            send("resume" if self.state["paused"] else "pause")
-        elif item_id == ID_AUTO:
-            # Ligar pede confirmação no painel do notch; desligar é imediato
-            send("auto_mode_off" if self.state["auto"] else "auto_mode_on")
-        elif item_id == ID_QUICK:
-            send("quick_settings")
-        elif item_id == ID_SETTINGS:
-            send("settings")
-        elif item_id == ID_QUIT:
-            send("quit")
+        items = menu(self.state)
+        item = items[item_id - 1] if 0 < item_id <= len(items) else None
+        action = item and action_for(item["key"], self.state)
+        if action:
+            send(action)
 
     # ---------- atualização vinda do motor ----------
 
     def update(self, message):
-        self.state.update({k: v for k, v in message.items() if k in self.state})
+        update_state(self.state, message)
         self.revision += 1
         self.bus.emit_signal(None, "/MenuBar", "com.canonical.dbusmenu", "LayoutUpdated",
                              GLib.Variant("(ui)", (self.revision, 0)))

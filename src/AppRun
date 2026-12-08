@@ -49,25 +49,48 @@ find_gtk_python() {
     return 1
 }
 
+find_qt_python() {
+    for py in /usr/bin/python3 "$(command -v python3)"; do
+        [ -x "$py" ] || continue
+        env -u PYTHONHOME -u PYTHONPATH "$py" -s -c "import PySide6.QtWidgets, PySide6.QtQuick" \
+            >/dev/null 2>&1 && { echo "$py"; return 0; }
+    done
+    return 1
+}
+
+# Interface escolhida: NOTCHLY_UI ou "ui" na configuração (padrão: gtk)
+preferred_ui() {
+    if [ -n "${NOTCHLY_UI:-}" ]; then echo "$NOTCHLY_UI"
+    elif grep -qs '"ui": *"qt"' "$CONFIG"; then echo qt
+    else echo gtk
+    fi
+}
+
+# Abre o instalador da interface preferida; sem as bibliotecas dela, o da outra
 setup() {
-    local py
-    if ! py="$(find_gtk_python)"; then
-        local hint="sudo dnf install python3-gobject gtk4 gtk4-layer-shell"
-        if command -v apt >/dev/null; then
-            hint="sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-gtk4layershell-1.0"
-        elif command -v pacman >/dev/null; then
-            hint="sudo pacman -S python-gobject gtk4 gtk4-layer-shell"
-        elif command -v zypper >/dev/null; then
-            hint="sudo zypper install python3-gobject-Gdk typelib-1_0-Gtk-4_0 gtk4-layer-shell"
+    local py toolkit order="gtk qt"
+    [ "$(preferred_ui)" = qt ] && order="qt gtk"
+    for toolkit in $order; do
+        py="$(find_${toolkit}_python)" || continue
+        if [ "$toolkit" = qt ]; then
+            exec "$py" -s "$HERE/usr/app/notchly/wizard_qt.py" "$@"
         fi
-        message "O instalador precisa do GTK4 para Python no sistema. Instale com:
+        exec "$py" -s "$HERE/usr/app/notchly/setup_wizard.py" "$@"
+    done
+    local hint="sudo dnf install python3-gobject gtk4 gtk4-layer-shell"
+    if command -v apt >/dev/null; then
+        hint="sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-gtk4layershell-1.0"
+    elif command -v pacman >/dev/null; then
+        hint="sudo pacman -S python-gobject gtk4 gtk4-layer-shell"
+    elif command -v zypper >/dev/null; then
+        hint="sudo zypper install python3-gobject-Gdk typelib-1_0-Gtk-4_0 gtk4-layer-shell"
+    fi
+    message "O instalador precisa do GTK4 para Python no sistema. Instale com:
 
 $hint
 
 e abra a AppImage de novo."
-        exit 1
-    fi
-    exec "$py" -s "$HERE/usr/app/notchly/setup_wizard.py" "$@"
+    exit 1
 }
 
 demo() {

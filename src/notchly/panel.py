@@ -14,7 +14,6 @@ e responde pela saída padrão:
 Os blocos chegam já validados por panel_blocks.sanitize() no motor.
 """
 
-import colorsys
 import html
 import json
 import math
@@ -33,17 +32,9 @@ gi.require_version("Gtk4LayerShell", "1.0")
 from gi.repository import Gdk, Gio, GLib, Graphene, Gtk, Pango, PangoCairo  # noqa: E402
 from gi.repository import Gtk4LayerShell as LayerShell  # noqa: E402
 
-WIDTH = 480
-WIDE = 600
-GLOW = 22                 # espaço em volta do card para o brilho
-TOP_MARGIN = 104          # logo abaixo do notch e da linha de detalhe
-MAX_HEIGHT = 560
-DEFAULT_TIMEOUT = 120     # segundos até sumir sozinho (pausa com o mouse em cima)
-RADIUS = 22
-STAGGER = 0.045           # atraso entre a entrada de um bloco e o próximo
-DEFAULT_ACCENT = (0.35, 0.80, 1.00)
-TONES = {"info": None, "success": (0.45, 1.00, 0.70), "warning": (1.00, 0.74, 0.30),
-         "danger": (1.00, 0.42, 0.42)}
+from panel_core import (DEFAULT_ACCENT, DEFAULT_TIMEOUT, GLOW, MAX_HEIGHT, RADIUS, STAGGER, THUMB_H,  # noqa: E402
+                        THUMB_W, TONES, TOP_MARGIN, WIDE, WIDTH, chart_axis, fmt_number, palette)
+
 FONT = "Inter, Cantarell, 'Noto Sans', Sans"
 MONO = "'JetBrains Mono', 'Fira Code', Monospace"
 
@@ -159,40 +150,6 @@ def rounded(cr, x, y, w, h, r):
 
 def mix(a, b, t):
     return a + (b - a) * t
-
-
-def palette(accent, count):
-    """Cores das séries de um gráfico: o destaque do notch e variações de matiz."""
-    h, l, s = colorsys.rgb_to_hls(*accent)
-    shifts = (0.0, 0.13, -0.11, 0.26)
-    return [colorsys.hls_to_rgb((h + shifts[i % 4]) % 1.0, min(0.72, l + 0.04 * i), s) for i in range(count)]
-
-
-def nice_range(low, high, steps=2):
-    """Arredonda o eixo para valores redondos (1, 2, 2.5, 5 × 10ⁿ por divisão)."""
-    raw = (high - low) / steps
-    power = 10 ** math.floor(math.log10(raw))
-    step = next(m * power for m in (1, 2, 2.5, 5, 10) if m * power >= raw)
-    low = math.floor(low / step) * step
-    while low + step * steps < high:
-        step = next(m * power for m in (1, 2, 2.5, 5, 10, 20, 25, 50, 100) if m * power > step)
-        low = math.floor(low / step) * step
-    return low, low + step * steps
-
-
-def fmt_number(value, unit=""):
-    if float(value).is_integer():
-        text = f"{value:,.0f}".replace(",", " ")
-    elif abs(value) < 10:
-        text = f"{value:.2f}".rstrip("0").rstrip(".")
-    else:
-        text = f"{value:.1f}"
-    if not unit:
-        return text
-    return f"{text}{unit}" if unit in ("%", "°", "°C") else f"{text} {unit}"
-
-
-THUMB_W, THUMB_H = 92, 70
 
 
 def picture_texture(path, width, height=None):
@@ -394,16 +351,7 @@ class Chart(Gtk.DrawingArea):
 
     def draw(self, _area, cr, width, height):
         left, top, w, h = self.geometry(width, height)
-        values = [v for s in self.series for v in s["values"]]
-        low, high = min(values), max(values)
-        if self.kind == "bar" or (low >= 0 and low < 0.35 * high):
-            low = min(low, 0.0)          # barras (e séries perto de zero) partem do zero
-        else:
-            low -= (high - low) * 0.25   # linha/área: foca na variação, sem achatar a curva
-        if high == low:
-            high = low + 1
-        low, high, ticks = min((nice_range(low, high, n) + (n,) for n in (2, 3, 4, 5)),
-                               key=lambda r: (r[1] - r[0], r[2]))   # a faixa redonda mais justa
+        low, high, ticks = chart_axis(self.kind, self.series)
         span = high - low
         n = self.count()
         colors = palette(self.panel.accent, len(self.series))

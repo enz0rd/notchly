@@ -6,3 +6,6 @@ scikit-learn==1.9.1
 tqdm==4.70.1
 requests==2.34.2
 cffi==2.1.1
+sounddevice; sys_platform != "linux"
+PySide6; sys_platform != "linux"
+certifi; sys_platform != "linux"

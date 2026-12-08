@@ -14,18 +14,18 @@ modo local (confirmação por voz, área de trabalho da IA etc.).
 import json
 import os
 import shutil
-import signal
 import subprocess
 import threading
 import time
 from pathlib import Path
 
-from . import config
+from . import config, system
 
 INSTALL_URL = "https://code.claude.com/docs"
 # O autostart e o menu nem sempre têm o PATH do terminal (ex.: Homebrew, ~/.local/bin)
 EXTRA_PATHS = ("~/.local/bin/claude", "~/.claude/local/claude", "/home/linuxbrew/.linuxbrew/bin/claude",
-               "~/.npm-global/bin/claude", "/usr/local/bin/claude", "/usr/bin/claude")
+               "~/.npm-global/bin/claude", "/usr/local/bin/claude", "/usr/bin/claude",
+               "/opt/homebrew/bin/claude")
 WORK_DIR = config.STATE_DIR / "claude-code"     # pasta vazia: nada de CLAUDE.md de projetos
 REQUEST_TIMEOUT = 900        # s no total por pedido (tarefas com várias ações levam minutos)
 SILENCE_TIMEOUT = 120        # s sem saída do CLI nem ferramenta rodando
@@ -55,16 +55,20 @@ def find_executable(setting=""):
     """Caminho do `claude`, ou None. `setting` permite apontar outro executável."""
     candidates = [setting] if setting else []
     candidates += ["claude"] + [str(Path(p).expanduser()) for p in EXTRA_PATHS]
+    if system.WINDOWS:
+        candidates.append(str(Path("~/.local/bin/claude.exe").expanduser()))
     for candidate in candidates:
-        path = shutil.which(candidate) if "/" not in candidate else (
+        path = shutil.which(candidate) if not os.path.dirname(candidate) else (
             candidate if os.path.isfile(candidate) and os.access(candidate, os.X_OK) else None)
-        if path:
+        # .cmd/.bat passam pelo cmd.exe, que interpretaria o texto dos argumentos como comando
+        if path and not (system.WINDOWS and path.lower().endswith((".cmd", ".bat"))):
             return path
     return None
 
 
 def _run(argv, timeout=20):
-    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+    return subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          timeout=timeout,
                           stdin=subprocess.DEVNULL, env=config.clean_env())
 
 
@@ -187,8 +191,8 @@ class Session:
             self.cancelled = False
             self.proc = subprocess.Popen(
                 self.command(executable, system_prompt), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE, text=True, bufsize=1, cwd=WORK_DIR, env=config.clean_env(),
-                start_new_session=True)
+                stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", bufsize=1, cwd=WORK_DIR, env=config.clean_env(),
+                **system.new_group())
         proc = self.proc
         errors = []
         threading.Thread(target=self._drain, args=(proc.stderr, errors), daemon=True).start()
@@ -288,19 +292,7 @@ class Session:
 
     @staticmethod
     def _stop(proc):
-        if proc.poll() is not None:
-            return
-        try:
-            os.killpg(proc.pid, signal.SIGTERM)
-            proc.wait(timeout=3)
-        except ProcessLookupError:
-            return
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            proc.wait(timeout=3)
+        system.stop_tree(proc)
 
 
 def _kind_from(detail):

@@ -4,7 +4,7 @@
 
 # Notchly
 
-**Assistente de voz local para Linux, com um notch animado no topo da tela.**
+**Assistente de voz local para Linux, Windows e macOS, com um notch animado no topo da tela.**
 
 Você dá um nome para a IA, chama em voz alta e ela responde falando — pensando com um modelo
 local do [Ollama](https://ollama.com), abrindo apps, pesquisando na internet e mostrando o
@@ -13,17 +13,19 @@ resultado num painel logo abaixo do notch.
 [![Release](https://img.shields.io/github/v/release/enz0rd/notchly?style=flat-square&color=4cc9f0)](../../releases)
 [![Licença](https://img.shields.io/badge/licen%C3%A7a-GPL--3.0-8b5cf6?style=flat-square)](LICENSE)
 ![Linux](https://img.shields.io/badge/Linux-x86__64-111?style=flat-square&logo=linux&logoColor=white)
-![Wayland](https://img.shields.io/badge/Wayland-layer--shell-111?style=flat-square)
+![Windows](https://img.shields.io/badge/Windows-experimental-111?style=flat-square)
+![macOS](https://img.shields.io/badge/macOS%2026-experimental-111?style=flat-square&logo=apple&logoColor=white)
 ![Local](https://img.shields.io/badge/IA-100%25%20local-34d399?style=flat-square)
 
-[Instalar](#instalar) · [O painel](#painel-abaixo-do-notch) · [Recursos](#recursos) ·
+[Instalar](#instalar) · [Windows e macOS](#windows-e-macos-experimental) · [O painel](#painel-abaixo-do-notch) ·
+[Recursos](#recursos) ·
 [Claude Code](#claude-code-experimental) · [Requisitos](#requisitos) · [Build](#build)
 
 <br>
 
 <img src="docs/images/hero.png" alt="O notch falando, com um painel de previsão do tempo logo abaixo" width="100%">
 
-<sub><i>Local voice assistant for Linux with an animated top-of-screen notch. Custom wake name, six
+<sub><i>Local voice assistant for Linux, Windows and macOS with an animated top-of-screen notch. Custom wake name, six
 languages, runs on your own machine with Ollama, Whisper and Supertonic/Piper TTS.</i></sub>
 
 </div>
@@ -189,11 +191,27 @@ usa um perfil separado, sem as suas contas. Teclas como <kbd>Alt</kbd>+<kbd>F4</
 ### Atualizações e instalador
 - **Atualização automática**: verifica as releases do GitHub a cada 6 horas. A AppImage nova é
   baixada, conferida pelo SHA-256 publicado e trocada; o assistente reinicia sozinho quando está
-  livre. Nos pacotes .deb/.rpm a instalação pede a senha pelo diálogo do sistema. Pode ser
-  desligada no instalador.
+  livre. Nos pacotes .deb/.rpm e no macOS a instalação pede a senha pelo diálogo do sistema; no
+  Windows, o instalador novo abre quando o assistente está livre. Pode ser desligada no
+  instalador.
 - **Instalador no seu idioma**: a interface muda junto com o idioma escolhido para a IA.
 
 ## Instalar
+
+Os arquivos estão na página de [Releases](../../releases):
+
+| Sistema | Arquivo |
+|---|---|
+| Fedora, openSUSE | `notchly-<versão>-1.x86_64.rpm` |
+| Ubuntu, Debian | `notchly_<versão>_amd64.deb` |
+| Outras distribuições Linux | `Notchly-x86_64.AppImage` |
+| Windows 10 e 11, 64 bits | `Notchly-<versão>-x64.msi` |
+| macOS 26+, chip Apple | `Notchly-<versão>-macos-arm64.pkg` |
+| macOS 26+, Intel | `Notchly-<versão>-macos-intel.pkg` |
+
+Para Windows e macOS, veja [a seção deles](#windows-e-macos-experimental).
+
+### Linux
 
 Baixe a AppImage na página de [Releases](../../releases) e rode:
 
@@ -232,6 +250,43 @@ sudo apt install ./notchly_*_amd64.deb         # Ubuntu, Debian
 | configuração | `~/.config/notchly/config.json` |
 | modelos | `~/.local/share/notchly/models/` |
 | log | `~/.local/state/notchly/notchly.log` |
+
+## Windows e macOS (experimental)
+
+Os instaladores já trazem o Python, as bibliotecas, o whisper.cpp e os modelos de ativação. Na
+primeira execução, a configuração baixa a voz e o modelo de transcrição e instala o Ollama, se
+preciso. São versões novas, com bem menos uso que a do Linux.
+
+Os pacotes **não são assinados**:
+
+- **Windows**: se aparecer "O Windows protegeu o computador", clique em **Mais informações →
+  Executar assim mesmo**. No Windows 11 o ícone começa escondido na setinha `^` da bandeja.
+- **macOS**: se o pacote for bloqueado, libere em **Ajustes do Sistema → Privacidade e
+  Segurança → Abrir Mesmo Assim**.
+
+No macOS o sistema pede permissões conforme o uso:
+
+| Permissão | Para quê |
+|---|---|
+| Microfone | ouvir a frase de ativação e os pedidos |
+| Gravação de Tela | captura de tela (reinicie o Notchly depois de permitir) |
+| Acessibilidade | teclas de mídia em players que não sejam o Spotify ou o Música |
+| Automação | controlar o Spotify e o app Música |
+
+Diferenças em relação ao Linux:
+
+| | Windows | macOS |
+|---|---|---|
+| Área de trabalho da IA | navegador separado (Edge, Chrome ou Brave); apps não abrem nele | navegador separado (Chrome, Chromium, Brave ou Edge); apps não abrem nele |
+| Modo automático | só comandos de leitura do PowerShell | como no Linux; nunca grava em `~/Library` |
+| Fechar um app | como clicar no X: ele pode perguntar se quer salvar | encerra o app: o que não foi salvo pode se perder |
+| Uso do sistema | sem temperatura | sem GPU nem temperatura |
+
+| Arquivo | Windows | macOS |
+|---|---|---|
+| configuração | `%APPDATA%\notchly\config.json` | `~/Library/Application Support/notchly/config.json` |
+| modelos | `%LOCALAPPDATA%\notchly\models\` | `~/Library/Application Support/notchly/models/` |
+| log | `%LOCALAPPDATA%\notchly\notchly.log` | `~/Library/Logs/notchly/notchly.log` |
 
 ## Claude Code (experimental)
 
@@ -274,6 +329,9 @@ modo não interativo (`claude -p`), e fala a resposta enquanto ela chega.
 
 ## Requisitos
 
+No Windows e no macOS, basta o instalador (e o [Ollama](https://ollama.com), que a configuração
+instala). No Linux:
+
 - x86_64 com **glibc 2.34+ e libstdc++ do GCC 13.2+**, ou glibc 2.38+.
   Na prática: Ubuntu 24.04+, Debian 13+, Fedora 39+, Arch e derivados.
 - PipeWire (`pw-record`/`pw-play`) ou PulseAudio (`parec`/`paplay`).
@@ -312,8 +370,8 @@ flowchart LR
 | Fala → texto | [whisper.cpp](https://github.com/ggml-org/whisper.cpp) |
 | Resposta e ações | Ollama com *tool calling* |
 | Texto → fala | [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) (ONNX, padrão) ou [Piper](https://github.com/OHF-Voice/piper1-gpl) |
-| Notch, painel e instalador | GTK4 + gtk4-layer-shell |
-| Bandeja | StatusNotifierItem + DBusMenu via Gio |
+| Notch, painel e instalador | GTK4 + gtk4-layer-shell no Linux; Qt (PySide6) no Windows e no macOS |
+| Bandeja | StatusNotifierItem + DBusMenu via Gio no Linux; Qt no Windows e no macOS |
 
 Em português "hey" não existe no vocabulário do Vosk, então a frase padrão é "ei &lt;nome&gt;".
 
@@ -345,6 +403,25 @@ Para usar cópias locais: `WHISPER_SRC=/caminho/whisper.cpp OWW_MODELS=/pasta ./
 </details>
 
 <details>
+<summary><b>Instaladores do Windows e do macOS</b></summary>
+
+<br>
+
+Os dois são montados no Linux:
+
+```bash
+python3 src/windows/montar_msi.py 1.2.3
+python3 src/macos/montar_pkg.py 1.2.3 arm64     # ou intel
+```
+
+O do Windows precisa do `wixl` (msitools) e deve rodar num Python 3.14, o mesmo que vai
+embutido. Os do macOS precisam de `cmake`, `git`, `g++` e um `python3.13`. Os dois usam PySide6
+no Python que os executa, para desenhar ícones e imagens, e baixam o resto para `cache/`, com
+versões e somas fixas.
+
+</details>
+
+<details>
 <summary><b>Estrutura do código</b></summary>
 
 <br>
@@ -370,6 +447,13 @@ src/notchly/command_policy.py  quais comandos o modo automático roda sem pergun
 src/notchly/tray.py            ícone na bandeja (Python do sistema, Gio)
 src/notchly/setup_wizard.py    instalador e configurações (GTK4)
 src/notchly/catalog.py         idiomas, vozes, modelos e textos
+src/notchly/system.py          o que muda entre Linux, Windows e macOS
+src/notchly/windows.py         ações do computador no Windows
+src/notchly/mac.py             ações do computador no macOS
+src/notchly/browser_desktop.py área de trabalho da IA no Windows e no macOS (navegador)
+src/notchly/*_qt.py, panel.qml notch, painel, bandeja e configuração em Qt
+src/notchly/*_core.py          a lógica comum às versões GTK e Qt
+src/windows/ · src/macos/      montagem dos instaladores
 ```
 
 </details>
@@ -378,9 +462,10 @@ src/notchly/catalog.py         idiomas, vozes, modelos e textos
 
 Notchly é software livre, distribuído sob a [GNU General Public License v3.0](LICENSE).
 
-Os modelos `hey_jarvis` do openWakeWord embutidos na AppImage são **CC BY-NC-SA 4.0**: a AppImage
-só pode ser redistribuída para uso não comercial. Os demais componentes seguem suas próprias
-licenças (whisper.cpp MIT, Vosk Apache 2.0, Piper GPL-3.0, ONNX Runtime MIT, Python PSF).
+Os modelos `hey_jarvis` do openWakeWord embutidos nos pacotes são **CC BY-NC-SA 4.0**: eles só
+podem ser redistribuídos para uso não comercial. Os demais componentes seguem suas próprias
+licenças (whisper.cpp MIT, Vosk Apache 2.0, Piper GPL-3.0, ONNX Runtime MIT, Python PSF; no Windows e no macOS,
+Qt/PySide6 LGPL-3.0).
 As fontes do instalador, [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) e
 [Onest](https://github.com/simpals/onest), são distribuídas sob a SIL Open Font License 1.1
 (`src/notchly/fonts/`).

@@ -6,6 +6,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from . import mac, system, windows
 from .config import clean_env
 
 PROC = Path("/proc")
@@ -80,7 +81,8 @@ def _gpus():
     try:
         out = subprocess.run(
             ["nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
-             "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=3, env=clean_env()).stdout
+             "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=3, env=clean_env(),
+            **windows.hidden()).stdout
     except (OSError, subprocess.TimeoutExpired):
         return []
     gpus = []
@@ -122,6 +124,10 @@ def _uptime():
 
 def snapshot(interval=0.5):
     """Foto do uso atual. CPU e processos são medidos durante `interval` segundos."""
+    if system.MAC:
+        return mac.snapshot(TOP_PROCESSES)
+    if system.WINDOWS:
+        return windows.snapshot(TOP_PROCESSES, _gpus)
     total1, idle1 = _cpu_times()
     procs1 = _process_ticks()
     time.sleep(interval)
@@ -179,5 +185,5 @@ def describe(info):
     if info["top"]:
         lines.append("Top processes: " + ", ".join(f"{p['name']} {p['cpu']:.0f}% CPU {_gb(p['rss'])}"
                                                    for p in info["top"]))
-    lines.append(f"Uptime {info['uptime']}, load {info['load']}")
+    lines.append(f"Uptime {info['uptime']}" + (f", load {info['load']}" if info["load"] else ""))
     return "\n".join(lines)

@@ -1,20 +1,14 @@
-"""Caminhos XDG e configuração do usuário (só biblioteca padrão)."""
+"""Caminhos (XDG no Linux) e configuração do usuário (só biblioteca padrão)."""
 
 import json
 import os
 from pathlib import Path
 
+from . import system
 from .catalog import APP_ID, LANGUAGES, SUPERTONIC_DIR
 
 
-def _xdg(var, default):
-    value = os.environ.get(var)
-    return Path(value) if value else Path.home() / default
-
-
-CONFIG_DIR = _xdg("XDG_CONFIG_HOME", ".config") / APP_ID
-DATA_DIR = _xdg("XDG_DATA_HOME", ".local/share") / APP_ID
-STATE_DIR = _xdg("XDG_STATE_HOME", ".local/state") / APP_ID
+CONFIG_DIR, DATA_DIR, STATE_DIR = (base / APP_ID for base in system.base_dirs())
 
 CONFIG_FILE = CONFIG_DIR / "config.json"
 MODELS_DIR = DATA_DIR / "models"
@@ -44,6 +38,7 @@ DEFAULTS = {
     "brave_api_key": "",                 # pesquisa: chave da API do Brave Search (opcional)
     "notch": True,
     "notch_monitor": "",
+    "ui": "gtk",                         # interface: "gtk" ou "qt" (experimental)
     "silence_seconds": 1.2,
 }
 
@@ -110,4 +105,7 @@ def clean_env():
         if key in ("APPDIR", "APPIMAGE", "ARGV0", "OWD", "LD_PRELOAD", "LD_LIBRARY_PATH") \
                 or key.startswith("PYTHON") or key.startswith("APPIMAGE_"):
             env.pop(key)
+    if system.MAC:      # o PATH do launchd não tem o Homebrew nem o node
+        extra = ["/usr/local/bin", "/opt/homebrew/bin", str(Path.home() / ".local/bin")]
+        env["PATH"] = ":".join([env.get("PATH") or "/usr/bin:/bin:/usr/sbin:/sbin", *extra])
     return env
