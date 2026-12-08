@@ -1,96 +1,197 @@
-<p align="center"><img src="src/notchly.svg" width="96" alt="Notchly"></p>
+<div align="center">
+
+<img src="src/notchly.svg" width="88" alt="Notchly">
 
 # Notchly
 
 **Assistente de voz local para Linux, com um notch animado no topo da tela.**
-Você dá um nome para a IA e a chama em voz alta. Ela escuta até você terminar de
-falar, pensa com um modelo local do [Ollama](https://ollama.com) e responde falando.
-Também abre aplicativos, pesquisa na internet e faz tarefas no computador.
 
-*Local voice assistant for Linux with an animated top-of-screen notch. Custom wake
-name, multilingual, runs on your own machine with Ollama, Whisper and Supertonic/Piper TTS.*
+Você dá um nome para a IA, chama em voz alta e ela responde falando — pensando com um modelo
+local do [Ollama](https://ollama.com), abrindo apps, pesquisando na internet e mostrando o
+resultado num painel logo abaixo do notch.
+
+[![Release](https://img.shields.io/github/v/release/enz0rd/notchly?style=flat-square&color=4cc9f0)](../../releases)
+[![Licença](https://img.shields.io/badge/licen%C3%A7a-GPL--3.0-8b5cf6?style=flat-square)](LICENSE)
+![Linux](https://img.shields.io/badge/Linux-x86__64-111?style=flat-square&logo=linux&logoColor=white)
+![Wayland](https://img.shields.io/badge/Wayland-layer--shell-111?style=flat-square)
+![Local](https://img.shields.io/badge/IA-100%25%20local-34d399?style=flat-square)
+
+[Instalar](#instalar) · [O painel](#painel-abaixo-do-notch) · [Recursos](#recursos) ·
+[Claude Code](#claude-code-experimental) · [Requisitos](#requisitos) · [Build](#build)
+
+<br>
+
+<img src="docs/images/hero.png" alt="O notch falando, com um painel de previsão do tempo logo abaixo" width="100%">
+
+<sub><i>Local voice assistant for Linux with an animated top-of-screen notch. Custom wake name, six
+languages, runs on your own machine with Ollama, Whisper and Supertonic/Piper TTS.</i></sub>
+
+</div>
+
+---
+
+## Destaques
+
+<table>
+<tr>
+<td width="33%" valign="top">
+
+### 🎙️ Chame pelo nome
+"Ei Sofia", "Hey Atlas", "Hey Jarvis"… Ela escuta até você terminar de falar e responde com
+voz natural, frase a frase, enquanto ainda pensa.
+
+</td>
+<td width="33%" valign="top">
+
+### 🧩 Painel que a IA monta
+Gráficos, tabelas, cards de pesquisa com fotos, textos para copiar e botões de aprovar — no
+mesmo visual do notch e no seu idioma.
+
+</td>
+<td width="33%" valign="top">
+
+### 🔒 Tudo na sua máquina
+Reconhecimento (whisper.cpp), IA (Ollama) e voz rodam localmente. Os modelos saem da memória
+quando ficam parados.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🌍 Seis idiomas
+Português, inglês, espanhol, francês, alemão e italiano — misturados à vontade na mesma
+conversa.
+
+</td>
+<td valign="top">
+
+### 🖱️ Área de trabalho própria
+Para tarefas em apps e sites, a IA usa uma tela, um mouse e um teclado só dela. Os seus ficam
+livres.
+
+</td>
+<td valign="top">
+
+### ⚡ Leve quando parado
+Ollama, voz e navegador da IA são descarregados quando não estão em uso e voltam sozinhos
+quando você chama.
+
+</td>
+</tr>
+</table>
+
+## O notch
+
+Fica escondido no topo da tela e aparece quando você chama. A cor e a animação mostram o que
+o assistente está fazendo; a onda acompanha a sua voz e a dele.
+
+<p align="center">
+  <img src="docs/images/notch-states.png" alt="Notch nos estados ouvindo, pensando e falando" width="100%">
+</p>
+
+Chame a frase de ativação de novo a qualquer momento para interromper a resposta e fazer outro
+pedido. O comando em execução aparece numa pílula logo abaixo do notch.
+
+## Painel abaixo do notch
+
+Quando algo fica melhor na tela do que falado, o assistente mostra um painel logo abaixo do
+notch. Ele usa o mesmo visual do notch — fundo preto, borda e brilho na cor do estado atual,
+que muda suavemente entre ouvindo, pensando e falando —, abre com animação de mola, os blocos
+entram em sequência e gráficos e barras se preenchem animados. Os textos aparecem no idioma
+escolhido.
+
+<table>
+<tr>
+<td width="50%" align="center"><img src="docs/images/panel-compare.png" alt="Comparativo de notebooks com tabela, barras e botões"><br><sub><b>Montado pela IA</b> — tabela, barras, destaque e botões</sub></td>
+<td width="50%" align="center"><img src="docs/images/panel-system.png" alt="Uso do sistema com CPU, memória, GPU, discos e processos"><br><sub><b>Uso do sistema</b> — CPU, memória, GPU, discos e processos</sub></td>
+</tr>
+<tr>
+<td align="center"><img src="docs/images/panel-search.png" alt="Resultados de pesquisa em cards com foto"><br><sub><b>Pesquisa</b> — cards com a foto da página; clique para abrir</sub></td>
+<td align="center"><img src="docs/images/panel-text.png" alt="E-mail escrito pela IA com botão de copiar"><br><sub><b>Textos</b> — e-mails, mensagens e resumos com botão de copiar</sub></td>
+</tr>
+<tr>
+<td align="center"><img src="docs/images/panel-confirm.png" alt="Confirmação de comando com botões Aprovar e Recusar"><br><sub><b>Comandos</b> — <b>Aprovar</b> responde na hora, sem esperar a fala</sub></td>
+<td align="center"><img src="docs/images/panel-steps.png" alt="Passo a passo com etapas e bloco de código"><br><sub><b>Passo a passo</b> — etapas, código e o que mais precisar</sub></td>
+</tr>
+</table>
+
+**Blocos disponíveis para a IA:** texto, números em destaque com tendência, medidores, barras,
+gráficos de linha/área/barras, tabelas, listas, etapas, pares chave/valor, etiquetas, avisos,
+citações, código, imagens, cards de link e botões de abrir ou copiar. Ela combina os blocos
+livremente para o que você pedir — comparativos, preços, agendas, previsão do tempo…
+
+O conteúdo vindo da IA é validado: só links http(s), imagens baixadas pelo Notchly de endereços
+públicos e nenhum botão capaz de executar comandos. O painel some sozinho depois de 2 minutos
+(fica parado enquanto o mouse está em cima) ou com <kbd>Esc</kbd>.
 
 ## Recursos
 
-- **Nome e frase de ativação personalizados**: "Ei Sofia", "Hey Atlas", "Hey Jarvis"…
-- **Responde só depois que você termina de falar** (detecção de voz com Silero VAD).
-- **Interrompe a resposta por voz**: chame a frase de ativação novamente para fazer outro pedido.
-- **Notch animado** estilo iPhone, com waveform da sua voz e da resposta.
-- **Ícone na bandeja**: pausar a escuta, trocar nome e idioma a qualquer momento, sair.
-- **Seis idiomas, misturados à vontade**: português, inglês, espanhol, francês, alemão e italiano.
-  Você pode falar com a IA em qualquer um deles (o Whisper reconhece o idioma) e pedir "fala em
-  alemão" ou "volta pro português": ela continua no idioma pedido, e a voz Supertonic troca de
-  sotaque frase a frase, lendo números e datas no idioma certo. Reconhecer o idioma custa cerca de
-  1 s a mais por pedido na CPU; para desligar, use `"listen_any_language": false` no `config.json`.
-- **Ações por voz**: abrir/fechar apps, pesquisar na web, abrir sites e pastas, volume,
-  controle de mídia, captura de tela, bloquear a tela e comandos no terminal
-  (com confirmação por voz ou por um botão na tela).
-- **Painel abaixo do notch**: quando faz sentido, o assistente mostra o resultado na tela, logo abaixo
-  do notch:
-  - o uso do sistema em gráficos (CPU, memória, swap, GPU, discos e os processos que mais usam);
-  - os resultados da pesquisa em cards com a foto da página (clique para abrir no seu navegador);
-  - os textos que ele escreve para você (e-mails, mensagens, resumos), com botão de copiar;
-  - os comandos que vai executar, com botões **Aprovar** e **Recusar**: um clique responde na hora,
-    sem esperar ele terminar de falar;
-  - painéis montados pela própria IA para o que você pedir (comparativos, preços, agendas, passo a
-    passo, previsão do tempo…): ela combina blocos livremente — textos, números em destaque, medidores,
-    gráficos de linha/área/barras, tabelas, listas, etapas, etiquetas, avisos, citações, código, imagens,
-    links e botões de abrir/copiar.
+### Voz e idiomas
+- **Nome e frase de ativação personalizados**, e resposta só depois que você termina de falar
+  (detecção de voz com Silero VAD).
+- **Seis idiomas, misturados à vontade.** Fale em qualquer um (o Whisper reconhece o idioma) e
+  peça "fala em alemão" ou "volta pro português": ela continua no idioma pedido, e a voz
+  Supertonic troca de sotaque frase a frase. Reconhecer o idioma custa cerca de 1 s a mais por
+  pedido na CPU; para desligar, use `"listen_any_language": false` no `config.json`.
+- **Voz natural** com o [Supertonic 3](https://huggingface.co/Supertone/supertonic-3): um único
+  modelo local (~380 MB, 10 vozes) para os seis idiomas, na CPU. A resposta do Ollama chega em
+  streaming e é falada frase a frase. Números, valores, porcentagens, graus, horas e datas são
+  lidos por extenso em cada idioma. As vozes [Piper](https://github.com/OHF-Voice/piper1-gpl)
+  continuam disponíveis como opção mais leve. Os pesos do Supertonic (licença OpenRAIL-M) são
+  baixados pelo instalador, não vêm na AppImage.
 
-  O painel tem o mesmo visual do notch (fundo preto, borda e brilho na cor do estado atual, que muda
-  suavemente entre ouvindo, pensando e falando), abre com animação de mola, os blocos entram em
-  sequência e gráficos e barras se preenchem animados. Os textos aparecem no idioma escolhido.
-  O conteúdo vindo da IA é validado: só links http(s), imagens baixadas pelo Notchly de endereços
-  públicos e nenhum botão capaz de executar comandos.
-  O painel some sozinho depois de 2 minutos (fica parado enquanto o mouse está em cima) ou com Esc.
-- **Modo automático (desligado por padrão)**: comandos de leitura (`ls`, `df`, `git status`…) e
-  escritas que só criam ou acrescentam arquivos na sua pasta pessoal (fora de pastas ocultas) rodam
-  sem perguntar, assim como gravar os arquivos e projetos que você pedir. Continuam pedindo
-  confirmação: `sudo`, `rm`, sobrescrever arquivos com comandos, qualquer coisa fora da pasta pessoal
-  e comandos que ele não reconhece. Liga pelo menu da bandeja (confirmando no painel) ou nas
-  configurações.
-- **Leve quando parado**: o modelo do Ollama sai da memória e da VRAM 2 minutos depois do último uso
-  (`"ollama_keep_alive"` no `config.json`; `"-1"` mantém sempre carregado). Ele volta a carregar
-  assim que você diz a palavra de ativação, enquanto você ainda fala. A voz sai da memória depois de
-  5 minutos calada, e a área de trabalho da IA (com o navegador) fecha 1 minuto depois do pedido.
+### Ações no computador
+- Abrir e fechar apps, abrir sites e pastas, volume, controle de mídia, captura de tela,
+  bloquear a tela e comandos no terminal — com confirmação por voz ou pelo botão no painel.
+- **Trabalha até terminar**: lê e grava arquivos de texto e planilhas CSV, segue com as ações
+  até concluir o pedido e, se parar no limite de passos, diz o que falta ("continua" retoma).
+- **Código**: cria e edita projetos de verdade, pergunta a pasta, confirma as alterações e abre
+  o projeto num editor instalado quando você pede.
+- **Ícone na bandeja**: pausar a escuta, trocar nome e idioma, ligar o modo automático, sair.
+
+### Modo automático <sub>(desligado por padrão)</sub>
+Comandos de leitura (`ls`, `df`, `git status`…) e escritas que só criam ou acrescentam arquivos
+na sua pasta pessoal (fora de pastas ocultas) rodam sem perguntar, assim como gravar os arquivos
+e projetos que você pedir. Continuam pedindo confirmação: `sudo`, `rm`, sobrescrever arquivos com
+comandos, qualquer coisa fora da pasta pessoal e comandos que ele não reconhece. Liga pelo menu
+da bandeja (confirmando no painel) ou nas configurações.
+
+### Pesquisa e leitura da web
 - **Pesquisa em etapas**: encontra páginas, canais e vídeos antes de abrir o resultado exato.
-- **Lê as páginas sozinha**: para preços, especificações e artigos, a IA baixa a página e lê o texto,
-  as tabelas e os produtos publicados pela loja (dados estruturados schema.org), sem abrir nada na sua
-  tela e sem capturas de tela (menos de 1 s por página). Só lê sites públicos e se identifica como
-  Notchly; quando o site exige JavaScript ou recusa leitores automáticos, ela abre a página na área de
-  trabalho dela e lê o texto pelo DevTools do navegador (Chrome, Chromium, Brave e similares).
-- **Buscador à sua escolha**: por padrão usa o DuckDuckGo, que às vezes pede verificação humana (a IA
-  não tenta contornar). Para buscas mais estáveis, informe nas opções do instalador o endereço de uma
-  instância [SearXNG](https://docs.searxng.org/) com `format=json` habilitado ou uma chave gratuita da
+- **Lê as páginas sozinha**: para preços, especificações e artigos, baixa a página e lê o texto,
+  as tabelas e os produtos publicados pela loja (dados schema.org), sem abrir nada na sua tela
+  (menos de 1 s por página). Só lê sites públicos e se identifica como Notchly; quando o site
+  exige JavaScript ou recusa leitores automáticos, abre a página na área de trabalho dela e lê
+  pelo DevTools do navegador (Chrome, Chromium, Brave e similares).
+- **Buscador à sua escolha**: por padrão o DuckDuckGo, que às vezes pede verificação humana (a
+  IA não tenta contornar). Para buscas mais estáveis, informe no instalador uma instância
+  [SearXNG](https://docs.searxng.org/) com `format=json` ou uma chave gratuita da
   [API do Brave Search](https://api-dashboard.search.brave.com/); o DuckDuckGo fica de reserva.
-- **Voz natural** com o [Supertonic 3](https://huggingface.co/Supertone/supertonic-3): um único modelo local
-  (~380 MB, 10 vozes) para os seis idiomas, rodando na CPU. A resposta do Ollama chega em
-  streaming e é falada frase a frase enquanto o modelo ainda escreve, como num modo de conversa.
-  Números, valores, porcentagens, graus, horas e datas são lidos por extenso em cada idioma.
-  As vozes Piper continuam disponíveis como opção mais leve.
-  Os pesos do Supertonic (licença OpenRAIL-M) são baixados pelo instalador, não vêm na AppImage.
-- **Criação e edição de código**: grava arquivos no projeto, pergunta a pasta e confirma as alterações;
-  quando solicitado, abre o projeto em um editor instalado.
-- **Área de trabalho própria da IA**: para tarefas dentro de apps e sites (navegar, pesquisar, preencher
-  formulários), a IA abre uma janela "Notchly — área de trabalho da IA" com mouse, teclado e cursor
-  só dela. Seu mouse e seu teclado nunca são usados, então você continua trabalhando (por exemplo, com a
-  janela em outro monitor). Ela vê a tela por capturas e aponta com o modelo de visão do Ollama; o
-  navegador de lá usa um perfil separado, sem as suas contas. Teclas como Alt+F4 e Ctrl+Q pedem
-  confirmação por voz, e chamar a frase de ativação cancela a tarefa.
-- **Trabalha até terminar**: lê e grava arquivos de texto e planilhas CSV (gravar pede confirmação),
-  segue com as ações até concluir o pedido e, se parar no limite de passos, diz o que falta
-  ("continua" retoma de onde parou). O comando em execução aparece embaixo do notch.
+
+### Área de trabalho da IA
+Para tarefas dentro de apps e sites (navegar, pesquisar, preencher formulários), a IA abre uma
+janela "Notchly — área de trabalho da IA" com mouse, teclado e cursor só dela. Seu mouse e seu
+teclado nunca são usados, então você continua trabalhando (por exemplo, com a janela em outro
+monitor). Ela vê a tela por capturas e aponta com o modelo de visão do Ollama; o navegador de lá
+usa um perfil separado, sem as suas contas. Teclas como <kbd>Alt</kbd>+<kbd>F4</kbd> e
+<kbd>Ctrl</kbd>+<kbd>Q</kbd> pedem confirmação, e chamar a frase de ativação cancela a tarefa.
+
+### Desempenho
+- O modelo do Ollama sai da memória e da VRAM 2 minutos depois do último uso
+  (`"ollama_keep_alive"` no `config.json`; `"-1"` mantém sempre carregado). Ele volta a carregar
+  assim que você diz a palavra de ativação, enquanto você ainda fala.
+- A voz sai da memória depois de 5 minutos calada.
+- O navegador da área de trabalho da IA fecha quando não é mais usado e só abre de novo quando
+  uma tarefa precisa dele.
+- O notch para de redesenhar enquanto está escondido.
+
+### Atualizações e instalador
 - **Atualização automática**: verifica as releases do GitHub a cada 6 horas. A AppImage nova é
-  baixada, conferida pelo SHA-256 publicado na release e trocada; o assistente reinicia sozinho
-  quando estiver livre. Nos pacotes .deb/.rpm a instalação pede a senha pelo diálogo do sistema.
-  Pode ser desligada nas opções do instalador.
-- **Instalador no seu idioma**: a interface da configuração muda junto com o idioma escolhido para a IA.
-- **Claude Code como cérebro (experimental, desligado por padrão)**: em vez do Ollama, o Notchly pode
-  usar o [Claude Code](https://code.claude.com/docs) que você instalou, com a sua conta Claude. Veja
-  [abaixo](#claude-code-experimental).
-- **Processamento local**: reconhecimento (whisper.cpp), IA (Ollama) e síntese de voz
-  rodam na sua máquina. A pesquisa web e o download inicial dos modelos usam a internet;
-  depois de baixados, os modelos de voz funcionam offline.
+  baixada, conferida pelo SHA-256 publicado e trocada; o assistente reinicia sozinho quando está
+  livre. Nos pacotes .deb/.rpm a instalação pede a senha pelo diálogo do sistema. Pode ser
+  desligada no instalador.
+- **Instalador no seu idioma**: a interface muda junto com o idioma escolhido para a IA.
 
 ## Instalar
 
@@ -101,12 +202,13 @@ chmod +x Notchly-x86_64.AppImage
 ./Notchly-x86_64.AppImage
 ```
 
-Na primeira vez abre o instalador, que pergunta nome, frase de ativação, idioma, voz,
-microfone, modelo do Ollama e precisão do reconhecimento. Ele baixa os modelos,
-copia a AppImage para `~/.local/share/notchly/` e cria o atalho no menu e o início automático.
+Na primeira vez abre o instalador, que pergunta nome, frase de ativação, idioma, voz, microfone,
+modelo do Ollama e precisão do reconhecimento. Ele baixa os modelos, copia a AppImage para
+`~/.local/share/notchly/` e cria o atalho no menu e o início automático.
 
-> Se você usa o AppImageLauncher, escolha **executar uma vez** em vez de integrar: o
-> instalador já cria o atalho no menu.
+> [!TIP]
+> Se você usa o AppImageLauncher, escolha **executar uma vez** em vez de integrar: o instalador
+> já cria o atalho no menu.
 
 Também há pacotes que instalam em `/opt/notchly`, com o comando `notchly` e o atalho no menu
 (depois, abra o Notchly pelo menu para fazer a configuração):
@@ -116,13 +218,16 @@ sudo dnf install ./notchly-*.x86_64.rpm        # Fedora, openSUSE
 sudo apt install ./notchly_*_amd64.deb         # Ubuntu, Debian
 ```
 
-Opções de linha de comando: `--setup` (todas as configurações), `--quick` (nome e
-idioma), `--demo` (notch sem microfone), `--run` (segundo plano),
-`--engine` (no terminal, para depurar), `--stop`, `--uninstall`.
+| Opção | O que faz |
+|---|---|
+| `--setup` | todas as configurações |
+| `--quick` | só nome e idioma |
+| `--demo` | notch sem microfone |
+| `--run` | segundo plano |
+| `--engine` | no terminal, para depurar |
+| `--stop` · `--uninstall` | parar · desinstalar |
 
-Arquivos do usuário:
-
-| | |
+| Arquivo | Onde fica |
 |---|---|
 | configuração | `~/.config/notchly/config.json` |
 | modelos | `~/.local/share/notchly/models/` |
@@ -130,48 +235,74 @@ Arquivos do usuário:
 
 ## Claude Code (experimental)
 
-Na configuração, em **Inteligência artificial → Cérebro da IA**, escolha o Claude Code instalado. O
-Notchly então executa o `claude` oficial, sem modificações, em modo não interativo (`claude -p`),
-e fala a resposta enquanto ela chega.
+Em vez do Ollama, o Notchly pode usar o [Claude Code](https://code.claude.com/docs) que você
+instalou, com a sua conta Claude. Na configuração, em **Inteligência artificial → Cérebro da
+IA**, escolha o Claude Code instalado. O Notchly executa o `claude` oficial, sem modificações, em
+modo não interativo (`claude -p`), e fala a resposta enquanto ela chega.
 
-- **Conta**: o login é feito pelo próprio Claude Code (`claude auth login`, que o botão
-  "Entrar na conta" abre num terminal). O Notchly não lê, copia nem guarda tokens ou credenciais;
-  do `claude auth status` ele usa só "conectado", o tipo de login e o plano.
-- **Limites**: os pedidos contam nos limites da sua assinatura, junto com o seu uso do Claude Code.
-  As conversas ficam no histórico do Claude Code (pasta de projetos dele), como qualquer sessão.
-- **Ferramentas do Notchly**: nenhuma ferramenta própria do Claude Code fica ativa. O Claude usa as do
-  Notchly (pesquisar, ler páginas, ler e gravar arquivos, abrir apps e sites, área de trabalho da IA,
-  comandos), por um servidor MCP do próprio Notchly. Elas rodam no Notchly com as mesmas regras do modo
-  local: gravar arquivos, comandos e teclas perigosas pedem confirmação por voz, e chamar o assistente
-  cancela o pedido. Se o Claude Code falhar (sem login, limite atingido), o Notchly avisa e responde com
-  o Ollama (`"claude_code_fallback": false` no `config.json` desliga isso).
-- **Isolamento**: roda numa pasta vazia do Notchly, sem carregar settings, hooks, plugins, servidores
-  MCP e CLAUDE.md seus (`--setting-sources ""`, `--strict-mcp-config`). A conexão com o servidor MCP
-  usa um socket só seu e um código aleatório a cada execução.
-- Opções no `config.json`: `ai_provider` (`ollama` ou `claude_code`), `claude_code_model`
-  (`sonnet`, `opus`, `haiku`…) e `claude_code_executable` (caminho do `claude`, se não estiver no PATH).
+<details>
+<summary><b>Conta, limites, ferramentas e isolamento</b></summary>
 
-Uso pessoal: você usando o seu Claude Code. Os termos da Anthropic tratam de forma específica produtos
-que executam o Claude Code para outras pessoas; quem redistribuir o Notchly com este recurso deve
-conferir a seção "Legal and compliance" da documentação do Claude Code. O Notchly não é feito nem
-endossado pela Anthropic.
+<br>
+
+- **Conta**: o login é feito pelo próprio Claude Code (`claude auth login`, que o botão "Entrar
+  na conta" abre num terminal). O Notchly não lê, copia nem guarda tokens ou credenciais; do
+  `claude auth status` ele usa só "conectado", o tipo de login e o plano.
+- **Limites**: os pedidos contam nos limites da sua assinatura, junto com o seu uso do Claude
+  Code. As conversas ficam no histórico do Claude Code (pasta de projetos dele), como qualquer
+  sessão.
+- **Ferramentas do Notchly**: nenhuma ferramenta própria do Claude Code fica ativa. O Claude usa
+  as do Notchly (pesquisar, ler páginas, ler e gravar arquivos, abrir apps e sites, painel, área
+  de trabalho da IA, comandos), por um servidor MCP do próprio Notchly. Elas rodam com as mesmas
+  regras do modo local: gravar arquivos, comandos e teclas perigosas pedem confirmação, e chamar o
+  assistente cancela o pedido. Se o Claude Code falhar (sem login, limite atingido), o Notchly
+  avisa e responde com o Ollama (`"claude_code_fallback": false` no `config.json` desliga isso).
+- **Isolamento**: roda numa pasta vazia do Notchly, sem carregar settings, hooks, plugins,
+  servidores MCP e CLAUDE.md seus (`--setting-sources ""`, `--strict-mcp-config`). A conexão com o
+  servidor MCP usa um socket só seu e um código aleatório a cada execução.
+- **Opções** no `config.json`: `ai_provider` (`ollama` ou `claude_code`), `claude_code_model`
+  (`sonnet`, `opus`, `haiku`…) e `claude_code_executable` (caminho do `claude`, se não estiver no
+  PATH).
+
+</details>
+
+> [!NOTE]
+> Uso pessoal: você usando o seu Claude Code. Os termos da Anthropic tratam de forma específica
+> produtos que executam o Claude Code para outras pessoas; quem redistribuir o Notchly com este
+> recurso deve conferir a seção "Legal and compliance" da documentação do Claude Code. O Notchly
+> não é feito nem endossado pela Anthropic.
 
 ## Requisitos
 
 - x86_64 com **glibc 2.34+ e libstdc++ do GCC 13.2+**, ou glibc 2.38+.
   Na prática: Ubuntu 24.04+, Debian 13+, Fedora 39+, Arch e derivados.
 - PipeWire (`pw-record`/`pw-play`) ou PulseAudio (`parec`/`paplay`).
-- Área de trabalho da IA: Xephyr (Fedora: `xorg-x11-server-Xephyr`, Ubuntu/Debian: `xserver-xephyr`,
-  Arch: `xorg-server-xephyr`) e um modelo do Ollama com visão (ex.: `qwen3.5:4b`).
-- Python do sistema com GTK4 para o instalador e PyGObject para a bandeja:
-  - Fedora: `sudo dnf install python3-gobject gtk4 gtk4-layer-shell`
-  - Ubuntu/Debian: `sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-gtk4layershell-1.0`
-  - Arch: `sudo pacman -S python-gobject gtk4 gtk4-layer-shell`
-- Notch: `gtk4-layer-shell` e um compositor Wayland com layer-shell
-  (KDE Plasma, Hyprland, Sway…). No GNOME ambos ficam desligados; o resto funciona.
 - [Ollama](https://ollama.com) (o instalador oferece instalar).
+- Notch e painel: `gtk4-layer-shell` e um compositor Wayland com layer-shell (KDE Plasma,
+  Hyprland, Sway…). No GNOME eles ficam desligados; o resto funciona.
+- Python do sistema com GTK4 para o instalador, o notch e a bandeja:
+
+  | Distribuição | Comando |
+  |---|---|
+  | Fedora | `sudo dnf install python3-gobject gtk4 gtk4-layer-shell` |
+  | Ubuntu/Debian | `sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-gtk4layershell-1.0` |
+  | Arch | `sudo pacman -S python-gobject gtk4 gtk4-layer-shell` |
+
+- Área de trabalho da IA: Xephyr (Fedora: `xorg-x11-server-Xephyr`, Ubuntu/Debian:
+  `xserver-xephyr`, Arch: `xorg-server-xephyr`) e um modelo do Ollama com visão (ex.:
+  `qwen3.5:4b`).
 
 ## Como funciona
+
+```mermaid
+flowchart LR
+    A["🎙️ Frase de ativação<br/>openWakeWord / Vosk"] --> B["Fim da fala<br/>Silero VAD"]
+    B --> C["Fala → texto<br/>whisper.cpp"]
+    C --> D["IA + ferramentas<br/>Ollama ou Claude Code"]
+    D --> E["Texto → fala<br/>Supertonic / Piper"]
+    D --> F["Notch e painel<br/>GTK4 + layer-shell"]
+    D --> G["Ações<br/>apps, web, arquivos,<br/>área de trabalho da IA"]
+```
 
 | Etapa | Tecnologia |
 |---|---|
@@ -181,11 +312,10 @@ endossado pela Anthropic.
 | Fala → texto | [whisper.cpp](https://github.com/ggml-org/whisper.cpp) |
 | Resposta e ações | Ollama com *tool calling* |
 | Texto → fala | [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) (ONNX, padrão) ou [Piper](https://github.com/OHF-Voice/piper1-gpl) |
-| Notch e instalador | GTK4 + gtk4-layer-shell |
+| Notch, painel e instalador | GTK4 + gtk4-layer-shell |
 | Bandeja | StatusNotifierItem + DBusMenu via Gio |
 
-Em português "hey" não existe no vocabulário do Vosk, então a frase padrão é
-"ei &lt;nome&gt;".
+Em português "hey" não existe no vocabulário do Vosk, então a frase padrão é "ei &lt;nome&gt;".
 
 ## Build
 
@@ -193,54 +323,63 @@ Em português "hey" não existe no vocabulário do Vosk, então a frase padrão 
 ./build.sh
 ```
 
-Precisa de `bash`, `curl`, `git`, `cmake`, `gcc`/`g++` e `mksquashfs`. Na primeira
-execução baixa para `cache/` o Python portátil
-([python-build-standalone](https://github.com/astral-sh/python-build-standalone)),
-o runtime do AppImage, o whisper.cpp (commit fixo) e os modelos do openWakeWord,
-conferindo os checksums. O whisper.cpp é compilado com todas as variantes de CPU
-(escolhidas em tempo de execução) e com `src/build-support/glibc-compat.h` para não
-exigir uma glibc nova.
+<details>
+<summary><b>Dependências, formatos e opções</b></summary>
 
-Gera em `dist/` a AppImage e, com as mesmas peças, `notchly_<versão>_amd64.deb` (precisa
-de `dpkg-deb`) e `notchly-<versão>-1.x86_64.rpm` (precisa de `rpmbuild`); sem a ferramenta,
-o pacote é pulado. A versão vem da última tag do git (`VERSION=1.2.3` para outra) e
+<br>
+
+Precisa de `bash`, `curl`, `git`, `cmake`, `gcc`/`g++` e `mksquashfs`. Na primeira execução
+baixa para `cache/` o Python portátil
+([python-build-standalone](https://github.com/astral-sh/python-build-standalone)), o runtime do
+AppImage, o whisper.cpp (commit fixo) e os modelos do openWakeWord, conferindo os checksums. O
+whisper.cpp é compilado com todas as variantes de CPU (escolhidas em tempo de execução) e com
+`src/build-support/glibc-compat.h` para não exigir uma glibc nova.
+
+Gera em `dist/` a AppImage e, com as mesmas peças, `notchly_<versão>_amd64.deb` (precisa de
+`dpkg-deb`) e `notchly-<versão>-1.x86_64.rpm` (precisa de `rpmbuild`); sem a ferramenta, o pacote
+é pulado. A versão vem da última tag do git (`VERSION=1.2.3` para outra) e
 `FORMATS="appimage deb"` escolhe só alguns formatos.
 
 Para usar cópias locais: `WHISPER_SRC=/caminho/whisper.cpp OWW_MODELS=/pasta ./build.sh`.
 
-## Estrutura
+</details>
+
+<details>
+<summary><b>Estrutura do código</b></summary>
+
+<br>
 
 ```
-src/AppRun                ponto de entrada da AppImage
-src/run.py                entrada do Python embutido (motor e helpers)
-src/notchly/engine.py     laço principal: ativação, escuta, Whisper, Ollama, voz
-src/notchly/actions.py    ferramentas expostas ao Ollama
-src/notchly/wake.py       detectores (openWakeWord e Vosk)
-src/notchly/audio.py      microfone e saída via PipeWire/PulseAudio
-src/notchly/tts.py        síntese de voz (Supertonic/Piper) frase a frase
-src/notchly/textnorm.py   números, moedas, graus, horas e datas por extenso
-src/notchly/vdesk.py      área de trabalho da IA (Xephyr + XTEST, mouse e teclado próprios)
-src/notchly/web.py        leitura de páginas (HTTP e DevTools do navegador da IA)
-src/notchly/claude_code.py   Claude Code do usuário como cérebro opcional (CLI oficial)
-src/notchly/tool_bridge.py   ferramentas do Notchly para o Claude Code (servidor MCP)
-src/notchly/notch.py      notch animado (Python do sistema, GTK4)
-src/notchly/panel.py      painel abaixo do notch: desenha os blocos com o visual do notch
-src/notchly/panel_blocks.py  tipos de bloco do painel, validação e painéis prontos (sistema, pesquisa…)
-src/notchly/sysinfo.py    uso do sistema lido do /proc (CPU, memória, GPU, discos)
+src/AppRun                     ponto de entrada da AppImage
+src/run.py                     entrada do Python embutido (motor e helpers)
+src/notchly/engine.py          laço principal: ativação, escuta, Whisper, Ollama, voz
+src/notchly/actions.py         ferramentas expostas à IA
+src/notchly/wake.py            detectores (openWakeWord e Vosk)
+src/notchly/audio.py           microfone e saída via PipeWire/PulseAudio
+src/notchly/tts.py             síntese de voz (Supertonic/Piper) frase a frase
+src/notchly/textnorm.py        números, moedas, graus, horas e datas por extenso
+src/notchly/vdesk.py           área de trabalho da IA (Xephyr + XTEST, mouse e teclado próprios)
+src/notchly/web.py             leitura de páginas (HTTP e DevTools do navegador da IA)
+src/notchly/claude_code.py     Claude Code do usuário como cérebro opcional (CLI oficial)
+src/notchly/tool_bridge.py     ferramentas do Notchly para o Claude Code (servidor MCP)
+src/notchly/notch.py           notch animado (Python do sistema, GTK4)
+src/notchly/panel.py           painel abaixo do notch: desenha os blocos com o visual do notch
+src/notchly/panel_blocks.py    tipos de bloco, validação e painéis prontos (sistema, pesquisa…)
+src/notchly/sysinfo.py         uso do sistema lido do /proc (CPU, memória, GPU, discos)
 src/notchly/command_policy.py  quais comandos o modo automático roda sem perguntar
-src/notchly/tray.py       ícone na bandeja (Python do sistema, Gio)
-src/notchly/setup_wizard.py  instalador e configurações (GTK4)
-src/notchly/catalog.py    idiomas, vozes, modelos e textos
+src/notchly/tray.py            ícone na bandeja (Python do sistema, Gio)
+src/notchly/setup_wizard.py    instalador e configurações (GTK4)
+src/notchly/catalog.py         idiomas, vozes, modelos e textos
 ```
+
+</details>
 
 ## Licença
 
-Notchly é software livre, distribuído sob a
-[GNU General Public License v3.0](LICENSE).
+Notchly é software livre, distribuído sob a [GNU General Public License v3.0](LICENSE).
 
-## Licenças de terceiros
+Os modelos `hey_jarvis` do openWakeWord embutidos na AppImage são **CC BY-NC-SA 4.0**: a AppImage
+só pode ser redistribuída para uso não comercial. Os demais componentes seguem suas próprias
+licenças (whisper.cpp MIT, Vosk Apache 2.0, Piper GPL-3.0, ONNX Runtime MIT, Python PSF).
 
-Os modelos `hey_jarvis` do openWakeWord embutidos na AppImage são
-**CC BY-NC-SA 4.0**: a AppImage só pode ser redistribuída para uso não comercial.
-Os demais componentes seguem suas próprias licenças (whisper.cpp MIT, Vosk Apache 2.0,
-Piper GPL-3.0, ONNX Runtime MIT, Python PSF).
+<p align="center"><sub>As imagens deste README são renderizadas pelo próprio Notchly, com dados de exemplo.</sub></p>

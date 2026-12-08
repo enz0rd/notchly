@@ -29,6 +29,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Graphene", "1.0")
 gi.require_version("PangoCairo", "1.0")
+gi.require_version("Gtk4LayerShell", "1.0")
 from gi.repository import Gdk, Gio, GLib, Graphene, Gtk, Pango, PangoCairo  # noqa: E402
 from gi.repository import Gtk4LayerShell as LayerShell  # noqa: E402
 
@@ -401,7 +402,8 @@ class Chart(Gtk.DrawingArea):
             low -= (high - low) * 0.25   # linha/área: foca na variação, sem achatar a curva
         if high == low:
             high = low + 1
-        low, high = nice_range(low, high)
+        low, high, ticks = min((nice_range(low, high, n) + (n,) for n in (2, 3, 4, 5)),
+                               key=lambda r: (r[1] - r[0], r[2]))   # a faixa redonda mais justa
         span = high - low
         n = self.count()
         colors = palette(self.panel.accent, len(self.series))
@@ -412,16 +414,17 @@ class Chart(Gtk.DrawingArea):
         def y_of(v):
             return top + h - (v - low) / span * h
 
-        for i in range(3):
-            y = top + h * i / 2
+        for i in range(ticks + 1):
+            y = top + h * i / ticks
             cr.set_source_rgba(1, 1, 1, 0.06)
             cr.set_line_width(1)
             cr.move_to(left, round(y) + 0.5)
             cr.line_to(left + w, round(y) + 0.5)
             cr.stroke()
-            layout.set_text(fmt_number(high - span * i / 2), -1)
+            tick = fmt_number(high - span * i / ticks)
+            layout.set_text(tick, -1)
             tw, th = layout.get_pixel_size()
-            self.text(cr, layout, fmt_number(high - span * i / 2), left - 6 - tw, y - th / 2)
+            self.text(cr, layout, tick, left - 6 - tw, y - th / 2)
         if self.labels:
             for i in sorted({0, len(self.labels) // 2, len(self.labels) - 1}):
                 layout.set_text(self.labels[i], -1)
@@ -569,12 +572,11 @@ class StepMark(Gtk.DrawingArea):
         super().__init__()
         self.panel, self.done, self.last = panel, done, last
         self.set_content_width(22)
-        self.set_vexpand(True)
         self.set_draw_func(self.draw)
 
     def draw(self, _area, cr, width, height):
         r, g, b = self.panel.accent
-        cx, cy = width / 2, 10
+        cx, cy = width / 2, 10.5
         if not self.last:
             cr.set_source_rgba(1, 1, 1, 0.10)
             cr.set_line_width(2)
@@ -597,6 +599,25 @@ class StepMark(Gtk.DrawingArea):
             cr.set_source_rgba(r, g, b, 0.6)
             cr.set_line_width(1.5)
             cr.stroke()
+
+
+def lead_row(lead, content, lead_width, gap=10, trailing=None, trailing_width=0, fill=False):
+    """Linha [ícone | texto | valor] montada com Overlay: só o texto é medido.
+    (Numa Box horizontal com texto quebrado o GTK reserva altura demais e sobra espaço.)"""
+    content.set_hexpand(True)
+    content.set_margin_start(lead_width + gap)
+    if trailing is not None:
+        content.set_margin_end(trailing_width + gap)
+    overlay = Gtk.Overlay()
+    overlay.set_child(content)
+    lead.set_halign(Gtk.Align.START)
+    lead.set_valign(Gtk.Align.FILL if fill else Gtk.Align.START)
+    overlay.add_overlay(lead)
+    if trailing is not None:
+        trailing.set_halign(Gtk.Align.END)
+        trailing.set_valign(Gtk.Align.START)
+        overlay.add_overlay(trailing)
+    return overlay
 
 
 def with_stripe(content, stripe):
@@ -898,14 +919,15 @@ class Panel:
         scroll.set_propagate_natural_height(True)
         scroll.set_max_content_height(MAX_HEIGHT)
         scroll.set_child(content)
-        # A janela fica no tamanho mínimo: a rolagem só aparece se passar de MAX_HEIGHT
-        natural = content.measure(Gtk.Orientation.VERTICAL, width - 32)[1]
-        scroll.set_min_content_height(min(natural + 6, MAX_HEIGHT))
         inner.append(scroll)
         if footer is not None:
             inner.append(footer)
 
         self.window.set_child(card)
+        # A janela fica no tamanho mínimo: a rolagem só aparece se passar de MAX_HEIGHT.
+        # Mede só agora, já dentro da janela (com o CSS aplicado), senão sobra espaço.
+        natural = content.measure(Gtk.Orientation.VERTICAL, width - 32)[1]
+        scroll.set_min_content_height(min(natural, MAX_HEIGHT))
         self.window.set_default_size(width + 2 * GLOW, 1)
         if not same:
             if not self.window.get_visible():
@@ -1056,26 +1078,21 @@ def b_chart(panel, block, data):
 def b_list(panel, block, data):
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     for i, item in enumerate(block["items"]):
-        row = Gtk.Box(spacing=10)
         if block.get("ordered"):
             mark = label(f"{i + 1}", "np-host", xalign=1.0)
             mark.set_size_request(16, -1)
+            width = 16
         else:
             mark = circle(panel, 6)
             mark.set_margin_top(7)
-        mark.set_valign(Gtk.Align.START)
-        row.append(mark)
+            width = 6
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
-        text.set_hexpand(True)
         text.append(label(item["title"], "np-body", wrap=True, use_markup=True))
         if item.get("subtitle"):
             text.append(label(item["subtitle"], "np-muted", wrap=True))
-        row.append(text)
-        if item.get("value"):
-            value = label(item["value"], "np-value", xalign=1.0)
-            value.set_valign(Gtk.Align.START)
-            row.append(value)
-        box.append(row)
+        value = label(item["value"], "np-value", xalign=1.0) if item.get("value") else None
+        value_width = int(len(item.get("value") or "") * 8.5) if value else 0
+        box.append(lead_row(mark, text, width, trailing=value, trailing_width=value_width))
     return box
 
 
@@ -1083,16 +1100,13 @@ def b_steps(panel, block, data):
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
     items = block["items"]
     for i, item in enumerate(items):
-        row = Gtk.Box(spacing=10)
-        row.append(StepMark(panel, item.get("done"), i == len(items) - 1))
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
-        text.set_hexpand(True)
-        text.set_margin_bottom(12)
+        text.set_margin_bottom(0 if i == len(items) - 1 else 12)
+        text.set_size_request(-1, 22)   # espaço para o círculo inteiro
         text.append(label(item["title"], "np-muted" if item.get("done") else "np-body", wrap=True))
         if item.get("subtitle"):
             text.append(label(item["subtitle"], "np-caption", wrap=True))
-        row.append(text)
-        box.append(row)
+        box.append(lead_row(StepMark(panel, item.get("done"), i == len(items) - 1), text, 22, fill=True))
     return box
 
 
@@ -1231,23 +1245,22 @@ def b_links(panel, block, data):
         button = Gtk.Button()
         button.add_css_class("np-link")
         button.set_tooltip_text(url)
-        row = Gtk.Box(spacing=12)
         texture = picture_texture(item.get("image"), THUMB_W, THUMB_H)
-        if texture is not None:
-            frame = Gtk.Box()
-            frame.add_css_class("np-thumb")
-            frame.set_overflow(Gtk.Overflow.HIDDEN)
-            frame.set_valign(Gtk.Align.START)
-            frame.append(Gtk.Picture.new_for_paintable(texture))
-            row.append(frame)
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         text.set_hexpand(True)
         text.append(label(item.get("host") or urlparse(url).hostname or "", "np-host", lines=1))
         text.append(label(item.get("title", ""), "np-heading", lines=2))
         if item.get("snippet"):
             text.append(label(item["snippet"], "np-muted", lines=2))
-        row.append(text)
-        button.set_child(row)
+        if texture is not None:
+            frame = Gtk.Box()
+            frame.add_css_class("np-thumb")
+            frame.set_overflow(Gtk.Overflow.HIDDEN)
+            frame.append(Gtk.Picture.new_for_paintable(texture))
+            text.set_size_request(-1, THUMB_H)   # o card nunca fica mais baixo que a foto
+            button.set_child(lead_row(frame, text, THUMB_W, gap=12))
+        else:
+            button.set_child(text)
         button.connect("clicked", lambda _b, link=url: (open_uri(link), emit(data.get("id"), "open", url=link)))
         box.append(button)
     return box
