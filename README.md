@@ -381,5 +381,8 @@ Notchly é software livre, distribuído sob a [GNU General Public License v3.0](
 Os modelos `hey_jarvis` do openWakeWord embutidos na AppImage são **CC BY-NC-SA 4.0**: a AppImage
 só pode ser redistribuída para uso não comercial. Os demais componentes seguem suas próprias
 licenças (whisper.cpp MIT, Vosk Apache 2.0, Piper GPL-3.0, ONNX Runtime MIT, Python PSF).
+As fontes do instalador, [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) e
+[Onest](https://github.com/simpals/onest), são distribuídas sob a SIL Open Font License 1.1
+(`src/notchly/fonts/`).
 
 <p align="center"><sub>As imagens deste README são renderizadas pelo próprio Notchly, com dados de exemplo.</sub></p>
