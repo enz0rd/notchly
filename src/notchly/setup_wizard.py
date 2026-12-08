@@ -104,6 +104,8 @@ UI = {
         "menu": "Adicionar ao menu de aplicativos",
         "commands": "Permitir comandos no terminal (sempre com confirmação por voz)",
         "computer": "Dar à IA uma área de trabalho própria (janela separada, com mouse e teclado só dela)",
+        "auto_mode": "Modo automático: executar comandos seguros e gravar arquivos na pasta pessoal sem perguntar",
+        "auto_mode_hint": "Leitura (ls, df, git status…) e escritas que só criam arquivos na sua pasta pessoal. sudo, rm, sobrescrever com comandos e qualquer coisa fora da pasta pessoal continuam pedindo confirmação.",
         "notch": "Mostrar o notch animado no topo da tela",
         "notch_missing": "O notch precisa de gtk4-layer-shell no sistema e de um ambiente KDE, Hyprland, Sway ou similar.",
         "auto_update": "Buscar e instalar atualizações automaticamente",
@@ -181,6 +183,8 @@ UI = {
         "menu": "Add to the application menu",
         "commands": "Allow terminal commands (always confirmed by voice)",
         "computer": "Give the AI its own desktop (a separate window with its own mouse and keyboard)",
+        "auto_mode": "Automatic mode: run safe commands and save files in your home folder without asking",
+        "auto_mode_hint": "Read-only commands (ls, df, git status…) and writes that only create files in your home folder. sudo, rm, overwriting with commands and anything outside your home folder are still confirmed.",
         "notch": "Show the animated notch at the top of the screen",
         "notch_missing": "The notch needs gtk4-layer-shell and a KDE, Hyprland, Sway or similar desktop.",
         "auto_update": "Check for and install updates automatically",
@@ -258,6 +262,8 @@ UI = {
         "menu": "Añadir al menú de aplicaciones",
         "commands": "Permitir comandos en la terminal (siempre con confirmación por voz)",
         "computer": "Dar a la IA su propio escritorio (ventana aparte, con ratón y teclado solo suyos)",
+        "auto_mode": "Modo automático: ejecutar comandos seguros y guardar archivos en tu carpeta personal sin preguntar",
+        "auto_mode_hint": "Lectura (ls, df, git status…) y escrituras que solo crean archivos en tu carpeta personal. sudo, rm, sobrescribir con comandos y todo lo de fuera de tu carpeta siguen pidiendo confirmación.",
         "notch": "Mostrar el notch animado en la parte superior de la pantalla",
         "notch_missing": "El notch necesita gtk4-layer-shell y un escritorio KDE, Hyprland, Sway o similar.",
         "auto_update": "Buscar e instalar actualizaciones automáticamente",
@@ -336,6 +342,8 @@ UI = {
         "menu": "Ajouter au menu des applications",
         "commands": "Autoriser les commandes du terminal (toujours confirmées à la voix)",
         "computer": "Donner à l'IA son propre bureau (fenêtre séparée, avec sa propre souris et son propre clavier)",
+        "auto_mode": "Mode automatique : exécuter les commandes sûres et enregistrer les fichiers du dossier personnel sans demander",
+        "auto_mode_hint": "Lecture (ls, df, git status…) et écritures qui ne font que créer des fichiers dans ton dossier personnel. sudo, rm, l'écrasement par commande et tout ce qui est hors du dossier restent confirmés.",
         "notch": "Afficher le notch animé en haut de l'écran",
         "notch_missing": "Le notch nécessite gtk4-layer-shell et un bureau KDE, Hyprland, Sway ou similaire.",
         "auto_update": "Rechercher et installer les mises à jour automatiquement",
@@ -413,6 +421,8 @@ UI = {
         "menu": "Zum Anwendungsmenü hinzufügen",
         "commands": "Terminalbefehle erlauben (immer mit Sprachbestätigung)",
         "computer": "Der KI einen eigenen Desktop geben (separates Fenster mit eigener Maus und Tastatur)",
+        "auto_mode": "Automatischer Modus: sichere Befehle ausführen und Dateien im Home-Ordner ohne Nachfrage speichern",
+        "auto_mode_hint": "Lesebefehle (ls, df, git status…) und Schreibvorgänge, die nur Dateien im Home-Ordner anlegen. sudo, rm, Überschreiben per Befehl und alles außerhalb des Home-Ordners werden weiter bestätigt.",
         "notch": "Animierte Notch oben am Bildschirm anzeigen",
         "notch_missing": "Die Notch braucht gtk4-layer-shell und einen KDE-, Hyprland-, Sway- oder ähnlichen Desktop.",
         "auto_update": "Updates automatisch suchen und installieren",
@@ -490,6 +500,8 @@ UI = {
         "menu": "Aggiungi al menu delle applicazioni",
         "commands": "Consenti comandi nel terminale (sempre con conferma vocale)",
         "computer": "Dai all'IA un desktop tutto suo (finestra separata, con mouse e tastiera propri)",
+        "auto_mode": "Modalità automatica: eseguire i comandi sicuri e salvare i file nella cartella personale senza chiedere",
+        "auto_mode_hint": "Lettura (ls, df, git status…) e scritture che creano solo file nella cartella personale. sudo, rm, sovrascrivere con comandi e tutto ciò che è fuori dalla cartella chiedono sempre conferma.",
         "notch": "Mostra il notch animato in cima allo schermo",
         "notch_missing": "Il notch richiede gtk4-layer-shell e un desktop KDE, Hyprland, Sway o simile.",
         "auto_update": "Cerca e installa gli aggiornamenti automaticamente",
@@ -947,12 +959,16 @@ class Wizard(Gtk.ApplicationWindow):
             label=T["menu"], active=first or (data_home / "applications" / f"{APP_ID}.desktop").exists())
         self.commands_cb = Gtk.CheckButton(label=T["commands"], active=self.cfg["allow_commands"])
         self.computer_cb = Gtk.CheckButton(label=T["computer"], active=self.cfg.get("computer_control", True))
+        self.auto_cb = Gtk.CheckButton(label=T["auto_mode"], active=self.cfg.get("auto_mode", False))
+        self.commands_cb.bind_property("active", self.auto_cb, "sensitive", 2)  # SYNC_CREATE
         has_layer = layer_shell_available()
         self.notch_cb = Gtk.CheckButton(label=T["notch"], active=self.cfg["notch"] and has_layer,
                                         sensitive=has_layer)
         self.update_cb = Gtk.CheckButton(label=T["auto_update"], active=self.cfg.get("auto_update", True))
-        for widget in (self.autostart_cb, self.menu_cb, self.commands_cb, self.computer_cb, self.notch_cb,
-                       self.update_cb):
+        for widget in (self.autostart_cb, self.menu_cb, self.commands_cb, self.auto_cb):
+            box.append(widget)
+        box.append(label(T["auto_mode_hint"], "hint", wrap=True))
+        for widget in (self.computer_cb, self.notch_cb, self.update_cb):
             box.append(widget)
         if not has_layer:
             box.append(label(T["notch_missing"], "hint"))
@@ -1381,6 +1397,7 @@ class Wizard(Gtk.ApplicationWindow):
             "claude_code_model": self.claude_model(),
             "allow_commands": self.commands_cb.get_active(),
             "computer_control": self.computer_cb.get_active(),
+            "auto_mode": self.commands_cb.get_active() and self.auto_cb.get_active(),
             "notch": self.notch_cb.get_active(),
             "auto_update": self.update_cb.get_active(),
             "searxng_url": self.searxng_entry.get_text().strip(),

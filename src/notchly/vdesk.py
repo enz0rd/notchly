@@ -36,6 +36,7 @@ WIDTH, HEIGHT = 1600, 900
 TITLE = "Notchly — área de trabalho da IA"
 PROFILE_DIR = config.DATA_DIR / "virtual-desktop"
 BUS_DIR = config.DATA_DIR / "virtual-desktop-bus"
+APP_CLOSE_TIMEOUT = 5   # segundos para os apps da IA saírem sozinhos antes do SIGKILL
 SESSION_CONFS = ("/usr/share/dbus-1/session.conf", "/etc/dbus-1/session.conf")
 # Serviços que não podem ser ativados no D-Bus privado da área da IA: daemons de
 # notificação (swaync, mako, plasmashell…) só funcionam no compositor do usuário e,
@@ -178,6 +179,49 @@ def private_bus_config():
     return conf
 
 
+def _signal_group(proc, sig):
+    """Sinal para o grupo inteiro do app (dbus-run-session, navegador e os filhos dele)."""
+    try:
+        os.killpg(proc.pid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _wait_all(procs, timeout):
+    """Espera os processos saírem (até `timeout` no total); devolve os que continuam vivos."""
+    deadline = time.monotonic() + timeout
+    for proc in procs:
+        try:
+            proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            pass
+    return [proc for proc in procs if proc.poll() is None]
+
+
+def forget_tabs(profile_dir=None):
+    """Apaga as sessões salvas dos navegadores da IA: a próxima abertura começa sem abas antigas."""
+    root = Path(profile_dir or PROFILE_DIR)
+    if not root.is_dir():
+        return
+    for pattern in ("*/*/Sessions", "*/*/Current Session", "*/*/Current Tabs", "*/*/Last Session",
+                    "*/*/Last Tabs", "*/sessionstore.jsonlz4", "*/sessionstore-backups"):
+        for path in root.glob(pattern):
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                path.unlink(missing_ok=True)
+    # Se o navegador teve de ser morto, não deixa o aviso de "fechou inesperadamente"
+    for prefs in root.glob("*/*/Preferences"):
+        try:
+            data = json.loads(prefs.read_text(encoding="utf-8"))
+            profile = data.get("profile")
+            if isinstance(profile, dict) and profile.get("exit_type") not in (None, "Normal"):
+                profile.update(exit_type="Normal", exited_cleanly=True)
+                prefs.write_text(json.dumps(data), encoding="utf-8")
+        except (OSError, ValueError):
+            continue
+
+
 class VirtualDesktop:
     def __init__(self, width=WIDTH, height=HEIGHT, runtime_dir=None):
         self.width, self.height = width, height
@@ -189,6 +233,7 @@ class VirtualDesktop:
         self.auth = None
         self.scratch_keycode = None
         self.x11 = self.xtst = None
+        self.apps = []          # processos abertos pela IA (cada um no seu grupo)
 
     # ---------- ciclo de vida ----------
 
@@ -291,8 +336,33 @@ class VirtualDesktop:
         self.xtst.XTestFakeMotionEvent(self.display, -1, self.width // 2, self.height // 2, 0)
         self.x11.XSync(self.display, 0)
 
+    def close_apps(self, timeout=APP_CLOSE_TIMEOUT):
+        """Fecha os apps da IA (navegador incluído) e esquece as abas abertas.
+
+        O navegador sai pelo DevTools (Browser.close), como se o usuário o fechasse:
+        com SIGTERM o Chromium/Brave grava "Crashed" e abre com o aviso de falha.
+        Quem não sair a tempo leva SIGTERM e, por último, SIGKILL."""
+        apps, self.apps = self.apps, []
+        alive = [proc for proc in apps if proc.poll() is None]
+        if alive:
+            from . import web
+            try:
+                web.close_browsers(PROFILE_DIR)
+            except Exception:
+                pass
+            alive = _wait_all(alive, timeout)
+        for sig, wait in ((signal.SIGTERM, 2), (signal.SIGKILL, 2)):
+            if not alive:
+                break
+            for proc in alive:
+                _signal_group(proc, sig)
+            alive = _wait_all(alive, wait)
+        if apps:
+            forget_tabs()
+
     def stop(self):
         with self.lock:
+            self.close_apps()
             if self.display and self.x11:
                 try:
                     self.x11.XCloseDisplay(self.display)
@@ -361,8 +431,9 @@ class VirtualDesktop:
                 argv = ["dbus-run-session", f"--config-file={private_bus_config()}", "--"] + argv
             except OSError:
                 argv = ["dbus-run-session", "--"] + argv
-        subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True, env=self.env())
+        self.apps = [proc for proc in self.apps if proc.poll() is None]
+        self.apps.append(subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                          stderr=subprocess.DEVNULL, start_new_session=True, env=self.env()))
 
     # ---------- captura ----------
 
@@ -569,6 +640,18 @@ class VirtualDesktopClient:
     def __init__(self):
         self.proc = None
         self.lock = threading.Lock()
+        self.last_used = time.monotonic()
+
+    @property
+    def running(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def touch(self):
+        """Marca uso (inclusive leituras pelo DevTools, que não passam pelo processo filho)."""
+        self.last_used = time.monotonic()
+
+    def idle_for(self):
+        return time.monotonic() - self.last_used
 
     def _spawn(self):
         root = str(Path(__file__).resolve().parent.parent)
@@ -578,6 +661,7 @@ class VirtualDesktopClient:
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
 
     def call(self, method, *args):
+        self.touch()
         with self.lock:
             if self.proc is None or self.proc.poll() is not None:
                 self._spawn()
@@ -606,7 +690,8 @@ class VirtualDesktopClient:
             return
         try:
             proc.stdin.close()
-            proc.wait(timeout=5)
+            # o filho fecha os apps (até APP_CLOSE_TIMEOUT + SIGKILL) e o Xephyr antes de sair
+            proc.wait(timeout=APP_CLOSE_TIMEOUT + 10)
         except Exception:
             proc.kill()
             proc.wait()

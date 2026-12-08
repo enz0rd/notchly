@@ -7,7 +7,7 @@ funcionar em KDE, Cinnamon, XFCE, Waybar e GNOME (com a extensão AppIndicator).
 
 Protocolo com o motor (JSON, uma mensagem por linha):
   entrada  {"name": "Sofia", "phrase": "ei sofia", "paused": false, "lang": "pt-BR"}
-  saída    {"action": "pause" | "resume" | "quick_settings" | "settings" | "quit"}
+  saída    {"action": "pause" | "resume" | "auto_mode_on" | "auto_mode_off" | "quick_settings" | "settings" | "quit"}
 """
 
 import json
@@ -28,13 +28,16 @@ ICON_DIR = os.environ.get("NOTCHLY_ICON_DIR",
 TEXT = {
     "pt": {"listening": "{name} está ouvindo — diga “{phrase}”", "paused": "{name} está pausado",
            "pause": "Pausar escuta", "resume": "Retomar escuta",
-           "quick": "Alterar nome e idioma…", "settings": "Todas as configurações…", "quit": "Sair"},
+           "quick": "Alterar nome e idioma…", "settings": "Todas as configurações…", "quit": "Sair",
+           "auto": "Modo automático (comandos seguros sem perguntar)"},
     "en": {"listening": "{name} is listening — say “{phrase}”", "paused": "{name} is paused",
            "pause": "Pause listening", "resume": "Resume listening",
-           "quick": "Change name and language…", "settings": "All settings…", "quit": "Quit"},
+           "quick": "Change name and language…", "settings": "All settings…", "quit": "Quit",
+           "auto": "Automatic mode (safe commands without asking)"},
     "es": {"listening": "{name} está escuchando — di “{phrase}”", "paused": "{name} está en pausa",
            "pause": "Pausar", "resume": "Reanudar",
-           "quick": "Cambiar nombre e idioma…", "settings": "Todos los ajustes…", "quit": "Salir"},
+           "quick": "Cambiar nombre e idioma…", "settings": "Todos los ajustes…", "quit": "Salir",
+           "auto": "Modo automático (comandos seguros sin preguntar)"},
 }
 
 SNI_XML = """
@@ -114,7 +117,7 @@ MENU_XML = """
 </node>
 """
 
-ID_STATUS, ID_SEP1, ID_TOGGLE, ID_QUICK, ID_SETTINGS, ID_SEP2, ID_QUIT = range(1, 8)
+ID_STATUS, ID_SEP1, ID_TOGGLE, ID_QUICK, ID_SETTINGS, ID_SEP2, ID_QUIT, ID_AUTO = range(1, 9)
 
 
 def send(action):
@@ -124,7 +127,7 @@ def send(action):
 class Tray:
 
     def __init__(self):
-        self.state = {"name": "Notchly", "phrase": "", "paused": False, "lang": "pt-BR"}
+        self.state = {"name": "Notchly", "phrase": "", "paused": False, "lang": "pt-BR", "auto": False}
         self.revision = 1
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
         self.service = f"org.kde.StatusNotifierItem-{os.getpid()}-1"
@@ -190,6 +193,9 @@ class Tray:
             (ID_TOGGLE, {"label": GLib.Variant("s", t["resume"] if self.state["paused"] else t["pause"]),
                          "icon-name": GLib.Variant("s", "media-playback-start" if self.state["paused"]
                                                    else "media-playback-pause")}),
+            (ID_AUTO, {"label": GLib.Variant("s", t.get("auto", TEXT["en"]["auto"])),
+                       "toggle-type": GLib.Variant("s", "checkmark"),
+                       "toggle-state": GLib.Variant("i", 1 if self.state["auto"] else 0)}),
             (ID_QUICK, {"label": GLib.Variant("s", t["quick"]),
                         "icon-name": GLib.Variant("s", "preferences-desktop-locale")}),
             (ID_SETTINGS, {"label": GLib.Variant("s", t["settings"]),
@@ -243,6 +249,9 @@ class Tray:
     def clicked(self, item_id):
         if item_id == ID_TOGGLE:
             send("resume" if self.state["paused"] else "pause")
+        elif item_id == ID_AUTO:
+            # Ligar pede confirmação no painel do notch; desligar é imediato
+            send("auto_mode_off" if self.state["auto"] else "auto_mode_on")
         elif item_id == ID_QUICK:
             send("quick_settings")
         elif item_id == ID_SETTINGS:

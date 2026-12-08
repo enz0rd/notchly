@@ -30,6 +30,8 @@ DEFAULTS = {
     "whisper_model": "small",
     "ollama_url": "http://127.0.0.1:11434",
     "ollama_model": "qwen3.5:4b",
+    "ollama_keep_alive": "2m",           # tempo parado até o Ollama tirar o modelo da memória/VRAM
+    "auto_mode": False,                  # executa comandos seguros (leitura/escrita na home) sem confirmar
     "allow_commands": True,
     "computer_control": True,            # área de trabalho própria da IA (Xephyr)
     "auto_update": True,                 # baixa e instala versões novas do GitHub

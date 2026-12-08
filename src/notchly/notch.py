@@ -111,7 +111,15 @@ class Notch(Gtk.DrawingArea):
 
         self.time = 0.0
         self.last_frame = None
-        self.add_tick_callback(self.on_tick)
+        self.tick_running = False
+        self.wake()
+
+    def wake(self):
+        """Liga a animação. Escondido, o notch não pede quadros (antes eram 60/s parado)."""
+        if not self.tick_running:
+            self.tick_running = True
+            self.last_frame = None
+            self.add_tick_callback(self.on_tick)
 
     # ---------------- eventos ----------------
 
@@ -130,17 +138,21 @@ class Notch(Gtk.DrawingArea):
             self.level_target = 0.0
         # Pequeno "chute" para o notch saltar ao mudar de forma
         self.h.velocity += 40.0 if cfg["h"] > self.h.value else 0.0
+        self.wake()
 
     def set_detail(self, text):
         text = " ".join(str(text or "").split())
         if text:
             self.detail = text
         self.detail_alpha.target = 1.0 if text else 0.0
+        self.wake()
 
     def set_level(self, rms):
         # RMS -> 0..1 em escala de decibéis (fala normal fica no meio)
         db = 20.0 * math.log10(max(float(rms), 1e-6))
         self.level_target = min(max((db + 52.0) / 38.0, 0.0), 1.0)
+        if self.state != "idle":
+            self.wake()
 
     # ---------------- animação ----------------
 
@@ -184,8 +196,10 @@ class Notch(Gtk.DrawingArea):
             and self.alpha.value < 0.01
             and self.detail_alpha.value < 0.01
         )
-        if not hidden:
-            self.queue_draw()
+        self.queue_draw()   # escondido: um último quadro limpa a janela
+        if hidden and all(spring.settled for spring in (self.w, self.h, self.content, self.detail_alpha)):
+            self.tick_running = False
+            return GLib.SOURCE_REMOVE
         return GLib.SOURCE_CONTINUE
 
     # ---------------- desenho ----------------
@@ -511,6 +525,7 @@ class NotchApp(Gtk.Application):
         self.demo = demo
         self.notch = None
         self.cursor = None
+        self.panel = None
 
     def do_activate(self):
         window = Gtk.Window(application=self)
@@ -580,6 +595,13 @@ class NotchApp(Gtk.Application):
         window.present()
         cursor_window.present()
 
+        try:
+            from panel import Panel
+            self.panel = Panel(self, selected_monitor)
+        except Exception as error:   # sem o painel o notch continua funcionando
+            print(f"[notch] painel indisponível: {error}", file=sys.stderr, flush=True)
+            self.panel = None
+
         if self.demo:
             self.run_demo()
         else:
@@ -590,12 +612,17 @@ class NotchApp(Gtk.Application):
     def handle(self, message):
         if "state" in message:
             self.notch.set_state(message["state"], message.get("text"))
+            if getattr(self, "panel", None) is not None and message["state"] in STATES:
+                # o painel acompanha a cor do notch (ouvindo, pensando, falando)
+                self.panel.set_accent(STATES[message["state"]]["color"])
         if "level" in message:
             self.notch.set_level(message["level"])
         if "detail" in message:
             self.notch.set_detail(message["detail"])
         if "cursor" in message:
             self.cursor.set_cursor(message["cursor"])
+        if "panel" in message and getattr(self, "panel", None) is not None:
+            self.panel.handle(message["panel"])
         return GLib.SOURCE_REMOVE
 
     def read_stdin(self):

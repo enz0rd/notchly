@@ -6,11 +6,14 @@ frase a frase em segundo plano, para começar a tocar enquanto o resto ainda
 está sendo sintetizado.
 """
 
+import ctypes
 import difflib
+import gc
 import io
 import queue
 import re
 import threading
+import time
 import wave
 
 import numpy as np
@@ -95,20 +98,103 @@ class PiperVoice:
         return samples.astype(np.float32) / 32768.0
 
 
+def _build(voice, lang_code):
+    if voice["engine"] == "supertonic":
+        return SupertonicVoice(voice, lang_code)
+    return PiperVoice(voice)
+
+
+def release_memory():
+    """Devolve ao sistema a memória que o glibc segura depois de liberar os modelos."""
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
+class LazyVoice:
+    """A voz só fica na memória enquanto é usada (o Supertonic ocupa ~400 MB).
+
+    Carrega na primeira fala (ou antes, com prefetch() ao ouvir a palavra de ativação)
+    e é descarregada por release_if_idle() depois de um tempo sem falar."""
+
+    def __init__(self, voice, lang_code):
+        self.spec = voice
+        self.id = voice["id"]
+        self.lang_code = lang_code
+        self.multilingual = voice["engine"] == "supertonic"
+        if self.multilingual:
+            self.lang = lang_code   # tts.stream usa para escolher o sotaque
+        self._voice = None
+        self._busy = 0
+        self._lock = threading.Lock()
+        self.last_used = time.monotonic()
+
+    @property
+    def loaded(self):
+        return self._voice is not None
+
+    def _get(self):
+        with self._lock:
+            if self._voice is None:
+                self._voice = _build(self.spec, self.lang_code)
+            self.last_used = time.monotonic()
+            return self._voice
+
+    def prefetch(self):
+        """Carrega em segundo plano enquanto o usuário ainda fala."""
+        if self._voice is not None:
+            self.last_used = time.monotonic()
+            return
+
+        def run():
+            try:
+                self._get()
+            except Exception as error:
+                print(f"Voz: não foi possível carregar {self.id}: {error}", flush=True)
+        threading.Thread(target=run, daemon=True).start()
+
+    @property
+    def sample_rate(self):
+        return self._get().sample_rate
+
+    def synthesize(self, text, lang=None):
+        voice = self._get()
+        with self._lock:
+            self._busy += 1
+        try:
+            return voice.synthesize(text, lang) if self.multilingual else voice.synthesize(text)
+        finally:
+            with self._lock:
+                self._busy -= 1
+                self.last_used = time.monotonic()
+
+    def release_if_idle(self, seconds):
+        """Descarrega a voz se ela não fala há `seconds`. Devolve True se descarregou."""
+        if self._voice is None or time.monotonic() - self.last_used < seconds:
+            return False
+        if not self._lock.acquire(blocking=False):
+            return False
+        try:
+            if self._voice is None or self._busy or time.monotonic() - self.last_used < seconds:
+                return False
+            self._voice = None
+        finally:
+            self._lock.release()
+        release_memory()
+        return True
+
+
 def load(voice_id, language):
-    """Carrega a voz escolhida; se faltar arquivo, usa outra voz já baixada do idioma."""
+    """Escolhe a voz (ou outra já baixada do idioma, se faltar arquivo). O modelo
+    só é carregado na hora de falar: veja LazyVoice."""
     lang = LANGUAGES.get(language, LANGUAGES["pt-BR"])
     wanted = find_voice(voice_id)
     candidates = ([wanted] if wanted else []) + [v for v in lang["voices"] if v is not wanted]
     for voice in candidates:
-        if not config.voice_ready(voice):
-            continue
-        if voice["engine"] == "supertonic":
-            loaded = SupertonicVoice(voice, lang["whisper"])
-        else:
-            loaded = PiperVoice(voice)
-        loaded.id = voice["id"]
-        return loaded
+        if config.voice_ready(voice):
+            return LazyVoice(voice, lang["whisper"])
     raise FileNotFoundError(f"Voz não encontrada: {voice_id}. Rode a configuração (--setup).")
 
 

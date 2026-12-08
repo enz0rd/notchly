@@ -24,7 +24,35 @@ name, multilingual, runs on your own machine with Ollama, Whisper and Supertonic
   1 s a mais por pedido na CPU; para desligar, use `"listen_any_language": false` no `config.json`.
 - **Ações por voz**: abrir/fechar apps, pesquisar na web, abrir sites e pastas, volume,
   controle de mídia, captura de tela, bloquear a tela e comandos no terminal
-  (sempre com confirmação por voz).
+  (com confirmação por voz ou por um botão na tela).
+- **Painel abaixo do notch**: quando faz sentido, o assistente mostra o resultado na tela, logo abaixo
+  do notch:
+  - o uso do sistema em gráficos (CPU, memória, swap, GPU, discos e os processos que mais usam);
+  - os resultados da pesquisa em cards com a foto da página (clique para abrir no seu navegador);
+  - os textos que ele escreve para você (e-mails, mensagens, resumos), com botão de copiar;
+  - os comandos que vai executar, com botões **Aprovar** e **Recusar**: um clique responde na hora,
+    sem esperar ele terminar de falar;
+  - painéis montados pela própria IA para o que você pedir (comparativos, preços, agendas, passo a
+    passo, previsão do tempo…): ela combina blocos livremente — textos, números em destaque, medidores,
+    gráficos de linha/área/barras, tabelas, listas, etapas, etiquetas, avisos, citações, código, imagens,
+    links e botões de abrir/copiar.
+
+  O painel tem o mesmo visual do notch (fundo preto, borda e brilho na cor do estado atual, que muda
+  suavemente entre ouvindo, pensando e falando), abre com animação de mola, os blocos entram em
+  sequência e gráficos e barras se preenchem animados. Os textos aparecem no idioma escolhido.
+  O conteúdo vindo da IA é validado: só links http(s), imagens baixadas pelo Notchly de endereços
+  públicos e nenhum botão capaz de executar comandos.
+  O painel some sozinho depois de 2 minutos (fica parado enquanto o mouse está em cima) ou com Esc.
+- **Modo automático (desligado por padrão)**: comandos de leitura (`ls`, `df`, `git status`…) e
+  escritas que só criam ou acrescentam arquivos na sua pasta pessoal (fora de pastas ocultas) rodam
+  sem perguntar, assim como gravar os arquivos e projetos que você pedir. Continuam pedindo
+  confirmação: `sudo`, `rm`, sobrescrever arquivos com comandos, qualquer coisa fora da pasta pessoal
+  e comandos que ele não reconhece. Liga pelo menu da bandeja (confirmando no painel) ou nas
+  configurações.
+- **Leve quando parado**: o modelo do Ollama sai da memória e da VRAM 2 minutos depois do último uso
+  (`"ollama_keep_alive"` no `config.json`; `"-1"` mantém sempre carregado). Ele volta a carregar
+  assim que você diz a palavra de ativação, enquanto você ainda fala. A voz sai da memória depois de
+  5 minutos calada, e a área de trabalho da IA (com o navegador) fecha 1 minuto depois do pedido.
 - **Pesquisa em etapas**: encontra páginas, canais e vídeos antes de abrir o resultado exato.
 - **Lê as páginas sozinha**: para preços, especificações e artigos, a IA baixa a página e lê o texto,
   as tabelas e os produtos publicados pela loja (dados estruturados schema.org), sem abrir nada na sua
@@ -196,6 +224,10 @@ src/notchly/web.py        leitura de páginas (HTTP e DevTools do navegador da I
 src/notchly/claude_code.py   Claude Code do usuário como cérebro opcional (CLI oficial)
 src/notchly/tool_bridge.py   ferramentas do Notchly para o Claude Code (servidor MCP)
 src/notchly/notch.py      notch animado (Python do sistema, GTK4)
+src/notchly/panel.py      painel abaixo do notch: desenha os blocos com o visual do notch
+src/notchly/panel_blocks.py  tipos de bloco do painel, validação e painéis prontos (sistema, pesquisa…)
+src/notchly/sysinfo.py    uso do sistema lido do /proc (CPU, memória, GPU, discos)
+src/notchly/command_policy.py  quais comandos o modo automático roda sem perguntar
 src/notchly/tray.py       ícone na bandeja (Python do sistema, Gio)
 src/notchly/setup_wizard.py  instalador e configurações (GTK4)
 src/notchly/catalog.py    idiomas, vozes, modelos e textos

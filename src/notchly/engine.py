@@ -26,7 +26,8 @@ from urllib.request import Request, urlopen
 import numpy as np
 
 from . import actions, audio, config, web
-from .catalog import DEDICATED_WAKE, LANGUAGES, WHISPER_MODELS, strings_for
+from .catalog import DEDICATED_WAKE, LANGUAGES, WHISPER_MODELS, panel_strings, strings_for
+from .panel_blocks import confirm_blocks
 
 APP_ROOT = Path(__file__).resolve().parent.parent          # .../usr/app
 WHISPER_BIN = Path(os.environ.get("NOTCHLY_WHISPER_BIN",
@@ -46,6 +47,8 @@ MAX_TOOL_ROUNDS = 8
 COMPUTER_TOOL_ROUNDS = 25   # tarefas na tela precisam de vários passos (ver, clicar, conferir)
 MAX_NUDGES = 2              # vezes que o modelo é lembrado de agir em vez de só anunciar
 CLAUDE_TOOL_CALLS = 30      # ações por pedido no modo Claude Code
+VOICE_IDLE = 300            # segundos sem falar até tirar a voz da memória
+DESKTOP_IDLE = 60           # segundos sem usar a área da IA (depois do pedido) até fechá-la
 TRACE_STEPS = 12            # passos guardados no histórico para "continuar" saber o que já foi feito
 
 NUDGE = ("You only announced the next step and stopped. Do not announce it: do it now with a tool call. "
@@ -127,11 +130,35 @@ def find_layer_shell_lib():
 
 class NotchClient:
 
-    def __init__(self, monitor="", name="Notchly"):
+    def __init__(self, monitor="", name="Notchly", on_event=None):
         self.proc = None
         self.lock = threading.Lock()
         self.monitor = monitor
         self.name = name
+        self.on_event = on_event
+        self.counter = 0
+
+    @property
+    def running(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def new_id(self):
+        with self.lock:
+            self.counter += 1
+            return f"p{self.counter}"
+
+    def _read(self, proc):
+        """Cliques no painel (aprovar, copiar, fechar) voltam pela saída do notch."""
+        for line in proc.stdout:
+            try:
+                event = json.loads(line).get("panel_event")
+            except (ValueError, AttributeError):
+                continue
+            if isinstance(event, dict) and self.on_event is not None:
+                try:
+                    self.on_event(event)
+                except Exception as error:
+                    log(f"Erro no evento do painel: {error}")
 
     def start(self):
         python = find_system_python_with_gtk()
@@ -145,7 +172,8 @@ class NotchClient:
             env["NOTCHLY_NOTCH_MONITOR"] = self.monitor
         try:
             self.proc = subprocess.Popen([python, "-s", str(NOTCH_SCRIPT)], stdin=subprocess.PIPE,
-                                         stdout=subprocess.DEVNULL, text=True, bufsize=1, env=env)
+                                         stdout=subprocess.PIPE, text=True, bufsize=1, env=env)
+            threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
             log("Notch iniciado.")
         except OSError as error:
             log(f"Notch indisponível: {error}")
@@ -343,6 +371,14 @@ class Speech:
             self.thread.join(timeout=2)
 
 
+class PanelAnswer:
+    """Resposta a um card de confirmação no painel (clique)."""
+
+    def __init__(self):
+        self.event = threading.Event()
+        self.value = False
+
+
 class Assistant:
 
     def __init__(self, cfg):
@@ -353,12 +389,19 @@ class Assistant:
         self.name = cfg["name"]
         self.conversation = []
         self.interrupted = False
-        self.notch = NotchClient(cfg.get("notch_monitor", ""), self.name)
+        self.notch = NotchClient(cfg.get("notch_monitor", ""), self.name, on_event=self.on_panel_event)
+        self.panel_text = panel_strings(self.language)
+        self.pending = {}            # id do card -> PanelAnswer (clique em aprovar/recusar)
         self.mic = audio.Microphone(cfg.get("microphone", ""))
         self.tmp = Path(tempfile.mkdtemp(prefix="notchly-"))
 
         actions.strings = self.text
         actions.confirm = self.confirm_by_voice
+        actions.confirm_card = self.confirm_with_card
+        actions.panel = self.show_panel
+        actions.panel_labels = self.panel_text
+        actions.panel_language = self.lang["prompt_name"]
+        actions.auto_mode = bool(cfg.get("auto_mode", False))
         actions.ask_directory = self.prompt_by_voice
         actions.allow_commands = bool(cfg.get("allow_commands", True))
         actions.allow_computer = bool(cfg.get("computer_control", True))
@@ -417,8 +460,8 @@ class Assistant:
 
     # ---------- escuta ----------
 
-    def record(self, start_timeout=START_TIMEOUT):
-        """Grava do início ao fim da sua fala (fim = silêncio contínuo)."""
+    def record(self, start_timeout=START_TIMEOUT, cancel=None):
+        """Grava do início ao fim da sua fala (fim = silêncio contínuo). `cancel` (Event) para na hora."""
         self.vad.reset_states()
         pre_roll = deque(maxlen=int(PRE_ROLL_SECONDS * audio.RATE / VAD_CHUNK))
         silence_limit = int(self.cfg.get("silence_seconds", 1.2) * audio.RATE / VAD_CHUNK)
@@ -427,6 +470,8 @@ class Assistant:
         begin = time.monotonic()
 
         while True:
+            if cancel is not None and cancel.is_set():
+                return None
             frame = self.mic.get()
             now = time.monotonic()
             if frame is None:
@@ -556,6 +601,84 @@ class Assistant:
         with self.mic_for_question():
             return self._confirm_by_voice(question)
 
+    def confirm_with_card(self, question, card):
+        """Confirmação com card no painel (botões aprovar/recusar) e por voz ao mesmo tempo."""
+        texts = self.panel_text
+        kind = card.get("kind", "command")
+        title = texts.get({"close": "close_app"}.get(kind, kind), texts["command"])
+        command = card.get("command") or ""
+        blocks = confirm_blocks(
+            texts, question=question if kind in ("close", "key") or not command else "",
+            command=command, detail=str(card.get("detail") or ""),
+            hint=texts["auto_hint"] if card.get("auto_hint") else "", danger=bool(card.get("danger")))
+        clicked = PanelAnswer()
+        panel_id = self.show_panel(title, blocks, timeout=0)
+        if panel_id is not None:
+            self.pending[panel_id] = clicked
+        try:
+            with self.mic_for_question():
+                return self._confirm_by_voice(question, clicked if panel_id is not None else None)
+        finally:
+            if panel_id is not None:
+                self.pending.pop(panel_id, None)
+                self.notch.send(panel={"close": panel_id})
+
+    def show_panel(self, title, blocks, id=None, size=None, timeout=None, update=False):
+        """Mostra blocos (panel_blocks) no painel abaixo do notch. Devolve o id (None sem notch)."""
+        if not self.notch.running:
+            return None
+        panel_id = id or self.notch.new_id()
+        data = {"id": panel_id, "title": str(title or ""), "blocks": blocks, "labels": self.panel_text}
+        if size:
+            data["size"] = size
+        if timeout is not None:
+            data["timeout"] = timeout
+        if update:
+            data["update"] = True   # o notch ignora se esse painel já não estiver na tela
+        self.notch.send(panel=data)
+        return panel_id
+
+    def on_panel_event(self, event):
+        action, panel_id = event.get("action"), event.get("id")
+        answer = self.pending.get(panel_id)
+        if answer is not None and action in ("approve", "deny", "closed"):
+            answer.value = action == "approve"
+            answer.event.set()
+        elif action == "open":
+            log("Painel: abrindo", event.get("url", ""))
+        elif action == "copied":
+            log("Painel: texto copiado.")
+
+    def ask_auto_mode(self):
+        """Ativar o modo automático exige confirmação explícita (clique) no painel."""
+        texts = self.panel_text
+        clicked = PanelAnswer()
+        panel_id = self.show_panel(texts["auto_title"], confirm_blocks(
+            texts, question=texts["auto_question"], detail=texts["auto_detail"]), timeout=0)
+        if panel_id is None:
+            log("Modo automático: o painel do notch não está disponível; ative pelas configurações.")
+            return
+        self.pending[panel_id] = clicked
+        try:
+            approved = clicked.event.wait(timeout=180) and clicked.value
+        finally:
+            self.pending.pop(panel_id, None)
+            self.notch.send(panel={"close": panel_id})
+        if approved:
+            self.set_auto_mode(True)
+
+    def set_auto_mode(self, enabled):
+        self.cfg["auto_mode"] = bool(enabled)
+        actions.auto_mode = bool(enabled)
+        try:
+            saved = config.load()
+            saved["auto_mode"] = bool(enabled)
+            config.save(saved)
+        except Exception as error:
+            log(f"Não consegui salvar o modo automático: {error}")
+        log(self.panel_text["auto_on" if enabled else "auto_off"])
+        self.tray_state()
+
     def prompt_by_voice(self, question):
         with self.mic_for_question():
             return self._prompt_by_voice(question)
@@ -595,12 +718,31 @@ class Assistant:
                     speech.stop.set()
                 return
 
-    def _confirm_by_voice(self, question):
+    def _confirm_by_voice(self, question, clicked=None):
+        """Pergunta por voz. Com `clicked` (card no painel), um clique responde na hora:
+        corta a fala e a escuta sem esperar o fim."""
+        from . import tts
+
         log("Confirmação:", question)
-        self.speak(question)
+        stop = threading.Event()
+        if clicked is not None:
+            def link():
+                while not stop.is_set():
+                    if clicked.event.wait(0.1):
+                        stop.set()   # clicou: para de falar na hora
+            threading.Thread(target=link, daemon=True).start()
+        spoken = tts.clean_for_speech(question)
+        if spoken:
+            self.play_speech(spoken, stop=stop)
+        if clicked is not None and clicked.event.is_set():
+            log("Resposta pelo painel:", "aprovado" if clicked.value else "recusado")
+            return clicked.value
         self.mic.clear()
         self.notch.state("listening", self.text["confirm_label"])
-        samples = self.record(start_timeout=6)
+        samples = self.record(start_timeout=6, cancel=clicked.event if clicked is not None else None)
+        if clicked is not None and clicked.event.is_set():
+            log("Resposta pelo painel:", "aprovado" if clicked.value else "recusado")
+            return clicked.value
         self.notch.state("thinking", self.text["understanding"])
         answer = self.transcribe(samples) if samples is not None else ""
         words = set(re.findall(r"[\w']+", answer.lower()))
@@ -636,6 +778,12 @@ class Assistant:
             "You have tools to open and close applications, search the internet, open websites and folders, "
             "control volume and media, take screenshots, lock the screen"
             + (" and run terminal commands" if actions.allow_commands else "") + ".\n"
+            "When the user asks you to write something they will keep or copy (a message, email, post, summary, "
+            "list…), put it on screen with show_text and just say it is there; do not read long texts aloud. "
+            "For questions about how the computer is doing (CPU, memory, disk, GPU), use system_status.\n"
+            "When something is easier to grasp visually (comparisons, numbers, prices, schedules, steps, "
+            "tables, charts, weather, key facts from a search…), also build a panel with show_panel, composing "
+            f"its blocks freely, with every text in {self.lang['prompt_name']}; then answer briefly by voice.\n"
             "When the user asks for an action, call the right tool instead of explaining how to do it.\n"
             "When asked to create code, use create_project to write real files. For requested code edits, use "
             "edit_project_files. Do not recite generated code; summarize the saved location and changed files. "
@@ -677,6 +825,58 @@ class Assistant:
             f"Current date and time: {datetime.now():%Y-%m-%d %H:%M}."
         )
 
+    def keep_alive(self):
+        """Quanto tempo o Ollama mantém o modelo carregado depois do último uso.
+        Parado, o modelo sai da memória e da VRAM; carregar de novo leva alguns segundos."""
+        value = str(self.cfg.get("ollama_keep_alive") or "2m").strip()
+        return value if re.fullmatch(r"-?\d+(\.\d+)?[smh]?", value) else "2m"
+
+    def warm_up(self):
+        """Ao ouvir a palavra de ativação: carrega a voz e o modelo enquanto o usuário fala."""
+        if not getattr(self, "running", False):
+            return
+        self.voice.prefetch()
+        self.preload_model()
+
+    def uses_ollama(self):
+        return self.claude is None
+
+    def preload_model(self):
+        """Carrega o modelo do Ollama em segundo plano (ao ouvir a palavra de ativação),
+        para que o carregamento aconteça enquanto o usuário ainda fala."""
+        if not self.uses_ollama():
+            return
+
+        def run():
+            payload = {"model": self.cfg["ollama_model"], "keep_alive": self.keep_alive()}
+            request = Request(self.cfg["ollama_url"].rstrip("/") + "/api/generate",
+                              data=json.dumps(payload).encode("utf-8"),
+                              headers={"Content-Type": "application/json"}, method="POST")
+            started = time.monotonic()
+            try:
+                with urlopen(request, timeout=120) as response:
+                    response.read()
+                took = time.monotonic() - started
+                if took > 0.5:
+                    log(f"Modelo {self.cfg['ollama_model']} carregado em {took:.1f}s.")
+            except (OSError, ValueError) as error:
+                log(f"Não consegui pré-carregar o modelo do Ollama: {error}")
+        threading.Thread(target=run, daemon=True).start()
+
+    def unload_model(self):
+        """Ao sair: libera a memória do modelo na hora, sem esperar o keep_alive."""
+        if not self.uses_ollama():
+            return
+        payload = {"model": self.cfg["ollama_model"], "keep_alive": 0}
+        request = Request(self.cfg["ollama_url"].rstrip("/") + "/api/generate",
+                          data=json.dumps(payload).encode("utf-8"),
+                          headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urlopen(request, timeout=5) as response:
+                response.read()
+        except (OSError, ValueError):
+            pass
+
     def chat(self, messages, enable_tools=True, on_text=None):
         """Uma rodada com o Ollama. Com on_text, recebe o texto em streaming.
 
@@ -686,7 +886,7 @@ class Assistant:
         payload = {
             "model": self.cfg["ollama_model"], "messages": messages,
             "tools": actions.tools() if enable_tools else [],
-            "stream": on_text is not None, "think": False, "keep_alive": "15m",
+            "stream": on_text is not None, "think": False, "keep_alive": self.keep_alive(),
             "options": {"num_ctx": 8192, "temperature": 0.4},
         }
         request = Request(self.cfg["ollama_url"].rstrip("/") + "/api/chat",
@@ -1086,7 +1286,7 @@ class Assistant:
 
     def tray_state(self):
         self.tray.send(name=self.name, phrase=self.cfg["wake_phrase"],
-                       lang=self.language, paused=self.paused)
+                       lang=self.language, paused=self.paused, auto=bool(self.cfg.get("auto_mode")))
 
     def on_tray_action(self, action):
         if action in ("pause", "resume"):
@@ -1099,6 +1299,10 @@ class Assistant:
             flag = "--quick" if action == "quick_settings" else "--setup"
             self.settings_proc = subprocess.Popen([SELF, flag], start_new_session=True,
                                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif action == "auto_mode_on":
+            threading.Thread(target=self.ask_auto_mode, daemon=True).start()
+        elif action == "auto_mode_off":
+            self.set_auto_mode(False)
         elif action == "quit":
             log("Encerrado pela bandeja.")
             self.quit_requested = True
@@ -1106,12 +1310,15 @@ class Assistant:
     def resume_after_interruption(self):
         self.interrupted = False
         log(">>> Ouvindo nova solicitação")
+        self.warm_up()
         try:
             self.activation()
         except Exception as error:
             log(f"Erro durante a ativação: {error}")
         finally:
             self.notch.state("idle")
+            if actions.desktop is not None and actions.desktop.running:
+                actions.desktop.touch()
             self.mic.clear()
             self.detector.reset()
 
@@ -1138,6 +1345,23 @@ class Assistant:
     def on_update_ready(self, version):
         self.update_ready = version
 
+    def release_idle(self):
+        """Entre pedidos: libera o que ficou parado (voz na memória, área da IA com o navegador)."""
+        if self.voice.release_if_idle(VOICE_IDLE):
+            log("Voz descarregada da memória (ociosa).")
+        desktop = actions.desktop
+        if (desktop is not None and desktop.running and desktop.idle_for() > DESKTOP_IDLE
+                and not getattr(self, "closing_desktop", False)):
+            self.closing_desktop = True
+            log("Fechando a área de trabalho da IA e o navegador (sem uso).")
+
+            def close():
+                try:
+                    desktop.stop()
+                finally:
+                    self.closing_desktop = False
+            threading.Thread(target=close, daemon=True).start()
+
     def run(self):
         self.update_ready = None
         self.updater = None
@@ -1151,6 +1375,7 @@ class Assistant:
         self.tray.start()
         self.tray_state()
         self.mic.start()
+        self.running = True
         log(f"{self.name} pronto. Diga: \"{self.cfg['wake_phrase']}\"")
         self.start_updater()
         last = 0.0
@@ -1165,17 +1390,21 @@ class Assistant:
                     last = time.monotonic()
                     continue
                 frame = self.mic.get()
+                self.release_idle()
                 if frame is None or self.paused:
                     continue
                 if not self.detector.feed(frame) or time.monotonic() - last < WAKE_COOLDOWN:
                     continue
                 log(">>> Ativado")
+                self.warm_up()
                 try:
                     self.activation()
                 except Exception as error:
                     log(f"Erro durante a ativação: {error}")
                 finally:
                     self.notch.state("idle")
+                    if actions.desktop is not None and actions.desktop.running:
+                        actions.desktop.touch()   # o tempo ocioso conta do fim do pedido
                 self.mic.clear()
                 self.detector.reset()
                 last = time.monotonic()
@@ -1189,6 +1418,7 @@ class Assistant:
                 actions.desktop.stop()
             if self.claude is not None:
                 self.claude.cancel()
+            self.unload_model()
             if self.bridge is not None:
                 self.bridge.close()
             shutil.rmtree(self.tmp, ignore_errors=True)

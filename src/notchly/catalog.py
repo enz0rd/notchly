@@ -357,6 +357,104 @@ GENERIC_APPS = {
 }
 
 
+# Textos do painel abaixo do notch
+PANEL_STRINGS = {
+    "pt": {"close": "Fechar", "approve": "Aprovar", "deny": "Recusar", "copy": "Copiar", "copied": "Copiado ✓",
+           "system_title": "Uso do sistema", "cpu": "Processador", "memory": "Memória", "swap": "Swap",
+           "vram": "VRAM", "disk": "Disco", "top": "Processos que mais usam",
+           "command": "Executar comando?", "file": "Gravar arquivos?", "key": "Apertar teclas?",
+           "close_app": "Fechar aplicativo?",
+           "auto_hint": "Comando seguro: no modo automático (menu da bandeja) ele rodaria sem perguntar.",
+           "danger": "Este comando pode alterar o sistema. Confira antes de aprovar.",
+           "auto_title": "Ativar o modo automático?",
+           "auto_question": "O assistente vai executar sem perguntar comandos de leitura (ls, df, git status…) e "
+                            "escritas que só criam ou acrescentam arquivos na sua pasta pessoal, fora de pastas "
+                            "ocultas. Também vai gravar os arquivos e projetos que você pedir sem confirmar.",
+           "auto_detail": "Continuam pedindo confirmação: sudo, apagar (rm), sobrescrever arquivos com comandos, "
+                          "qualquer coisa fora da sua pasta pessoal e comandos que ele não reconhece.",
+           "auto_on": "Modo automático ativado.", "auto_off": "Modo automático desativado.",
+           "process": "Processo", "uptime": "Ligado há", "load": "Carga"},
+    "en": {"close": "Close", "approve": "Approve", "deny": "Deny", "copy": "Copy", "copied": "Copied ✓",
+           "system_title": "System usage", "cpu": "Processor", "memory": "Memory", "swap": "Swap",
+           "vram": "VRAM", "disk": "Disk", "top": "Busiest processes",
+           "command": "Run command?", "file": "Write files?", "key": "Press keys?", "close_app": "Close app?",
+           "auto_hint": "Safe command: in automatic mode (tray menu) it would run without asking.",
+           "danger": "This command may change the system. Check it before approving.",
+           "auto_title": "Turn on automatic mode?",
+           "auto_question": "The assistant will run read-only commands (ls, df, git status…) and writes that only "
+                            "create or append files inside your home folder, outside hidden folders, without "
+                            "asking. It will also save the files and projects you ask for without confirming.",
+           "auto_detail": "Still asked every time: sudo, deleting (rm), overwriting files with commands, anything "
+                          "outside your home folder and commands it does not recognize.",
+           "auto_on": "Automatic mode on.", "auto_off": "Automatic mode off.",
+           "process": "Process", "uptime": "Up", "load": "Load"},
+    "es": {"close": "Cerrar", "approve": "Aprobar", "deny": "Rechazar", "copy": "Copiar", "copied": "Copiado ✓",
+           "system_title": "Uso del sistema", "cpu": "Procesador", "memory": "Memoria", "swap": "Swap",
+           "vram": "VRAM", "disk": "Disco", "top": "Procesos que más usan",
+           "command": "¿Ejecutar comando?", "file": "¿Guardar archivos?", "key": "¿Pulsar teclas?",
+           "close_app": "¿Cerrar aplicación?",
+           "auto_hint": "Comando seguro: en modo automático (menú de la bandeja) se ejecutaría sin preguntar.",
+           "danger": "Este comando puede cambiar el sistema. Revísalo antes de aprobar.",
+           "auto_title": "¿Activar el modo automático?",
+           "auto_question": "El asistente ejecutará sin preguntar comandos de lectura (ls, df, git status…) y "
+                            "escrituras que solo crean o añaden archivos en tu carpeta personal, fuera de carpetas "
+                            "ocultas. También guardará los archivos y proyectos que pidas sin confirmar.",
+           "auto_detail": "Siguen pidiendo confirmación: sudo, borrar (rm), sobrescribir archivos con comandos, "
+                          "cualquier cosa fuera de tu carpeta personal y comandos que no reconoce.",
+           "auto_on": "Modo automático activado.", "auto_off": "Modo automático desactivado.",
+           "process": "Proceso", "uptime": "Encendido hace", "load": "Carga"},
+    "fr": {"close": "Fermer", "approve": "Approuver", "deny": "Refuser", "copy": "Copier", "copied": "Copié ✓",
+           "system_title": "Utilisation du système", "cpu": "Processeur", "memory": "Mémoire", "swap": "Swap",
+           "vram": "VRAM", "disk": "Disque", "top": "Processus les plus gourmands",
+           "command": "Exécuter la commande ?", "file": "Enregistrer les fichiers ?", "key": "Appuyer sur les touches ?",
+           "close_app": "Fermer l'application ?",
+           "auto_hint": "Commande sûre : en mode automatique (menu de la barre) elle s'exécuterait sans demander.",
+           "danger": "Cette commande peut modifier le système. Vérifie-la avant d'approuver.",
+           "auto_title": "Activer le mode automatique ?",
+           "auto_question": "L'assistant exécutera sans demander les commandes de lecture (ls, df, git status…) et "
+                            "les écritures qui ne font que créer ou compléter des fichiers dans ton dossier personnel, "
+                            "hors dossiers cachés. Il enregistrera aussi les fichiers et projets demandés sans confirmer.",
+           "auto_detail": "Toujours demandé : sudo, suppression (rm), écrasement de fichiers par commande, tout ce "
+                          "qui est hors de ton dossier personnel et les commandes qu'il ne reconnaît pas.",
+           "auto_on": "Mode automatique activé.", "auto_off": "Mode automatique désactivé.",
+           "process": "Processus", "uptime": "Allumé depuis", "load": "Charge"},
+    "de": {"close": "Schließen", "approve": "Erlauben", "deny": "Ablehnen", "copy": "Kopieren",
+           "copied": "Kopiert ✓", "system_title": "Systemauslastung", "cpu": "Prozessor", "memory": "Arbeitsspeicher",
+           "swap": "Swap", "vram": "VRAM", "disk": "Datenträger", "top": "Prozesse mit der höchsten Last",
+           "command": "Befehl ausführen?", "file": "Dateien speichern?", "key": "Tasten drücken?",
+           "close_app": "App schließen?",
+           "auto_hint": "Sicherer Befehl: im automatischen Modus (Tray-Menü) liefe er ohne Nachfrage.",
+           "danger": "Dieser Befehl kann das System verändern. Prüfe ihn vor dem Erlauben.",
+           "auto_title": "Automatischen Modus einschalten?",
+           "auto_question": "Der Assistent führt Lesebefehle (ls, df, git status…) und Schreibvorgänge, die nur "
+                            "Dateien in deinem Home-Ordner außerhalb versteckter Ordner anlegen oder ergänzen, ohne "
+                            "Nachfrage aus. Gewünschte Dateien und Projekte speichert er ebenfalls ohne Bestätigung.",
+           "auto_detail": "Weiterhin mit Nachfrage: sudo, Löschen (rm), Überschreiben per Befehl, alles außerhalb "
+                          "deines Home-Ordners und Befehle, die er nicht kennt.",
+           "auto_on": "Automatischer Modus an.", "auto_off": "Automatischer Modus aus.",
+           "process": "Prozess", "uptime": "Läuft seit", "load": "Last"},
+    "it": {"close": "Chiudi", "approve": "Approva", "deny": "Rifiuta", "copy": "Copia", "copied": "Copiato ✓",
+           "system_title": "Uso del sistema", "cpu": "Processore", "memory": "Memoria", "swap": "Swap",
+           "vram": "VRAM", "disk": "Disco", "top": "Processi che usano di più",
+           "command": "Eseguire il comando?", "file": "Salvare i file?", "key": "Premere i tasti?",
+           "close_app": "Chiudere l'app?",
+           "auto_hint": "Comando sicuro: in modalità automatica (menu della barra) partirebbe senza chiedere.",
+           "danger": "Questo comando può modificare il sistema. Controllalo prima di approvare.",
+           "auto_title": "Attivare la modalità automatica?",
+           "auto_question": "L'assistente eseguirà senza chiedere i comandi di lettura (ls, df, git status…) e le "
+                            "scritture che creano o aggiungono file solo nella tua cartella personale, fuori dalle "
+                            "cartelle nascoste. Salverà anche i file e i progetti richiesti senza conferma.",
+           "auto_detail": "Chiedono sempre conferma: sudo, eliminare (rm), sovrascrivere file con comandi, tutto ciò "
+                          "che è fuori dalla cartella personale e i comandi che non riconosce.",
+           "auto_on": "Modalità automatica attivata.", "auto_off": "Modalità automatica disattivata.",
+           "process": "Processo", "uptime": "Acceso da", "load": "Carico"},
+}
+
+
+def panel_strings(language):
+    return PANEL_STRINGS.get(language.split("-")[0], PANEL_STRINGS["en"])
+
+
 def strings_for(language):
     return STRINGS.get(language.split("-")[0], STRINGS["en"])
 

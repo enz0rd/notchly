@@ -16,8 +16,10 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qs, quote_plus, unquote, urlparse
@@ -32,6 +34,11 @@ HOME = Path.home()
 
 # Preenchidos pelo motor na inicialização
 confirm = None          # função(pergunta) -> bool
+confirm_card = None     # função(pergunta, card) -> bool: pergunta por voz e no painel (botão aprovar)
+panel = None            # função(title, blocks, id=None, **extra) -> id: painel abaixo do notch
+panel_labels = {}       # textos do painel no idioma do usuário (catalog.PANEL_STRINGS)
+panel_language = "English"   # idioma em que a IA escreve o conteúdo do painel
+auto_mode = False       # modo automático: comandos seguros e escritas na home sem confirmar
 ask_directory = None    # função(pergunta) -> diretório dito pelo usuário
 desktop = None          # vdesk.VirtualDesktop: a área de trabalho própria da IA
 strings = {}            # textos do idioma escolhido
@@ -42,6 +49,56 @@ TMP = Path(tempfile.gettempdir())
 
 class DesktopError(RuntimeError):
     pass
+
+
+def _confirm(question, **card):
+    """Pede confirmação: com o painel, mostra um card com botão para aprovar na hora."""
+    if confirm_card is not None:
+        return bool(confirm_card(question, card))
+    return confirm is not None and bool(confirm(question))
+
+
+def _show(title, blocks, **extra):
+    if panel is None:
+        return None
+    try:
+        return panel(title, blocks, **extra)
+    except Exception:
+        return None   # o painel é só visual: falhar nele nunca atrapalha a ação
+
+
+def _labels():
+    from .catalog import panel_strings
+    return {**panel_strings("en"), **panel_labels}
+
+
+def _load_images(panel_id, title, blocks, targets, extra=None):
+    """Baixa as imagens (só de endereços públicos) e atualiza o mesmo painel."""
+    if not targets:
+        return
+
+    def run():
+        folder = TMP / "previews"
+        folder.mkdir(parents=True, exist_ok=True)
+        jobs = {}
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            for i, target in enumerate(targets):
+                # image_url: a própria imagem; image_page: página de onde tirar a og:image
+                thumb = target.get("image_url") or (target.get("url") if target.get("type") == "image" else None)
+                page = target.get("image_page") or ""
+                if not thumb and not page:
+                    continue
+                jobs[pool.submit(web.preview_image, page, folder / f"{panel_id}-{i}", thumb)] = target
+            for job in as_completed(jobs):
+                try:
+                    path = job.result()
+                except Exception:
+                    path = None
+                if path:
+                    jobs[job]["image"] = str(path)
+        if any(target.get("image") for target in targets):
+            _show(title, blocks, id=panel_id, update=True, **(extra or {}))
+    threading.Thread(target=run, daemon=True).start()
 
 
 def normalize(text):
@@ -185,7 +242,8 @@ def open_app(name):
 def close_app(name):
     app = find_app(name)
     label = app["name"] if app else name
-    if confirm and not confirm(strings["confirm_close"].format(app=label)):
+    if (confirm or confirm_card) and not _confirm(strings["confirm_close"].format(app=label),
+                                                  title=label, kind="close"):
         return "The user did not confirm; nothing was closed."
     target = app["id"].split(".")[-1] if app else name
     code, _ = run(["pkill", "-i", "-f", target])
@@ -268,7 +326,8 @@ def search_searxng(query, base_url, language=""):
             raise RuntimeError(f"SearXNG refused the search (HTTP {error.code}; the instance must allow "
                                "format=json)") from None
         raise
-    return [(_text(r.get("title", "")), r.get("url", ""), _text(r.get("content") or ""))
+    return [(_text(r.get("title", "")), r.get("url", ""), _text(r.get("content") or ""),
+             r.get("thumbnail") or r.get("img_src") or None)
             for r in data.get("results", []) if r.get("url")]
 
 
@@ -279,7 +338,8 @@ def search_brave(query, api_key, language=""):
     if lang:
         url += f"&search_lang={lang}&country={country}"
     data = _get_json(url, {"X-Subscription-Token": api_key.strip()})
-    return [(_text(r.get("title", "")), r.get("url", ""), _text(r.get("description") or ""))
+    return [(_text(r.get("title", "")), r.get("url", ""), _text(r.get("description") or ""),
+             (r.get("thumbnail") or {}).get("src") or None)
             for r in (data.get("web") or {}).get("results", []) if r.get("url")]
 
 
@@ -346,12 +406,31 @@ def web_search(query, open_browser=False, browser=None):
             return prefix + "The search engine is asking for human verification right now, so no results." + hint
         return prefix + "Search failed: " + "; ".join(errors)
 
+    found = [tuple(item) + (None,) * (4 - len(item)) for item in found[:SEARCH_RESULTS]]
     results = [f"{i + 1}. {title} — {link}\n   {snippet}"
-               for i, (title, link, snippet) in enumerate(found[:SEARCH_RESULTS])]
+               for i, (title, link, snippet, _image) in enumerate(found)]
     if not results:
         return prefix + "The search returned no results."
+    _show_search(query, found)
     return (prefix + "Results:\n" + "\n".join(results)
             + "\nTo get details from a result (prices, specs, text), call read_page with its URL.")
+
+
+def _show_search(query, found):
+    """Cards dos resultados no painel; as fotos chegam depois, em segundo plano."""
+    from .panel_blocks import search_blocks
+
+    cards = []
+    for title, link, snippet, image in found:
+        card = {"title": title, "url": link, "snippet": snippet, "host": urlparse(link).hostname or "",
+                "image_page": link}
+        if image:
+            card["image_url"] = image
+        cards.append(card)
+    blocks = search_blocks(cards)
+    panel_id = _show(query, blocks)
+    if panel_id is not None:
+        _load_images(panel_id, query, blocks, cards)
 
 
 def read_page(url, query=None):
@@ -482,7 +561,8 @@ def write_file(path, content):
         return f"Only text files can be written ({', '.join(sorted(WRITABLE))})."
     if target.is_symlink() or (target.exists() and not target.is_file()):
         return f"Refusing to write to {target}: it is not a regular file."
-    if confirm is None or not confirm(strings["confirm_edit"].format(files=target.name, path=target.parent)):
+    if not auto_mode and not _confirm(strings["confirm_edit"].format(files=target.name, path=target.parent),
+                                      kind="file", command=str(target), detail=_preview(content)):
         return "The user did not confirm; the file was not written."
     existed = target.exists()
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -542,6 +622,19 @@ def _validate_code_files(files):
     return validated, None
 
 
+def _auto_project_ok(project_dir, validated):
+    """Modo automático só grava projetos dentro da home, sem pastas/arquivos ocultos
+    (.bashrc, .config/autostart, .git/hooks…). Fora disso, continua pedindo confirmação."""
+    home = HOME.resolve()
+    try:
+        relative = Path(project_dir).resolve().relative_to(home)
+    except (OSError, ValueError):
+        return False
+    if any(part.startswith(".") for part in relative.parts):
+        return False
+    return all(not part.startswith(".") for path, _ in validated for part in path.parts)
+
+
 def _requested_directory(directory):
     if not directory:
         if ask_directory is None:
@@ -591,7 +684,10 @@ def create_project(name, files, parent_directory=None, open_in_editor=False):
     project_dir = parent / name
     if project_dir.exists():
         return f"Project folder already exists; nothing was changed: {project_dir}."
-    if confirm is None or not confirm(strings["confirm_project"].format(name=name, path=project_dir)):
+    if not (auto_mode and _auto_project_ok(project_dir, validated)) and not _confirm(
+            strings["confirm_project"].format(name=name, path=project_dir),
+                                      kind="file", command=str(project_dir),
+                                      detail=", ".join(p.as_posix() for p, _ in validated)):
         return "The user did not confirm; no project files were created."
 
     try:
@@ -636,7 +732,9 @@ def edit_project_files(directory, files, open_in_editor=False):
     changed = ", ".join(names[:8])
     if len(names) > 8:
         changed += f", and {len(names) - 8} more"
-    if confirm is None or not confirm(strings["confirm_edit"].format(path=project_dir, files=changed)):
+    if not (auto_mode and _auto_project_ok(project_dir, validated)) and not _confirm(
+            strings["confirm_edit"].format(path=project_dir, files=changed),
+                                      kind="file", command=str(project_dir), detail=changed):
         return "The user did not confirm; no project files were changed."
 
     editor_opened = _open_code_editor(project_dir) if open_in_editor else False
@@ -730,19 +828,81 @@ def take_screenshot():
             "image_path": str(path)}
 
 
+def system_status():
+    """Uso do sistema agora (e o mesmo em gráficos no painel)."""
+    from . import sysinfo
+
+    from .panel_blocks import system_blocks
+
+    info = sysinfo.snapshot()
+    labels = _labels()
+    _show(labels["system_title"], system_blocks(info, labels))
+    return sysinfo.describe(info) + ("\nThe same numbers are shown on screen as charts." if panel else "")
+
+
+def show_text(title, text):
+    """Mostra um texto escrito pela IA no painel, com botão de copiar."""
+    text = str(text or "").strip()
+    if not text:
+        return "Nothing to show: text is empty."
+    from .panel_blocks import text_blocks
+
+    if _show(str(title or "").strip(), text_blocks(text, _labels())) is None:
+        return "The screen panel is not available; read the text to the user instead."
+    return ("The text is on the user's screen with a copy button. Do not read it all aloud: say in one short "
+            "sentence that it is on screen and ready to copy.")
+
+
+def show_panel(title, blocks, size=None):
+    """Painel montado pela IA com blocos (ver panel_blocks.BLOCK_HELP)."""
+    from .panel_blocks import MODEL_TYPES, sanitize
+
+    if isinstance(blocks, str):
+        try:
+            blocks = json.loads(blocks)
+        except ValueError:
+            return "blocks must be a JSON array of block objects."
+    clean, images = sanitize(blocks)
+    if not clean:
+        return ("Nothing was shown: no valid blocks. Each block needs a type from: "
+                + ", ".join(sorted(MODEL_TYPES)) + ".")
+    extra = {"size": "wide"} if size == "wide" else {}
+    title = str(title or "").strip()[:120]
+    panel_id = _show(title, clean, **extra)
+    if panel_id is None:
+        return "The screen panel is not available; tell the user the information by voice instead."
+    _load_images(panel_id, title, clean, images, extra)
+    dropped = len(blocks) - len(clean) if isinstance(blocks, list) else 0
+    note = f" ({dropped} invalid blocks were skipped.)" if dropped > 0 else ""
+    return ("Shown on the user's screen." + note + " Do not read the panel aloud; just mention it briefly "
+            "and add anything useful that is not on it.")
+
+
 def lock_screen():
     code, out = run(["loginctl", "lock-session"])
     return "Screen locked." if code == 0 else f"Failed: {out[:200]}"
 
 
+def _preview(text, limit=400):
+    text = str(text or "")
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
 def run_command(command, reason=""):
     if not allow_commands:
         return "Running terminal commands is disabled in the settings."
-    if confirm is None or not confirm(strings["confirm_run"].format(command=command)):
+    from .command_policy import classify
+
+    kind, why = classify(command, HOME)
+    automatic = auto_mode and kind in ("read", "write")
+    if not automatic and not _confirm(strings["confirm_run"].format(command=command), kind="command",
+                                      command=command, detail=reason, danger=kind == "ask" and bool(why),
+                                      auto_hint=not auto_mode and kind in ("read", "write")):
         return "The user did not confirm; the command was not run."
     try:
+        # Na pasta pessoal: é onde o modo automático confere os caminhos relativos
         result = subprocess.run(["bash", "-lc", command], capture_output=True, text=True,
-                                timeout=60, env=clean_env())
+                                timeout=60, env=clean_env(), cwd=str(HOME))
     except subprocess.TimeoutExpired:
         return "The command took longer than 60 seconds and was stopped."
     output = (result.stdout + result.stderr).strip()
@@ -824,6 +984,7 @@ def computer(action, x=None, y=None, text=None, keys=None, direction=None, amoun
         return "Using the computer is disabled in the settings."
     if desktop is None:
         return "The AI desktop is not available on this system."
+    getattr(desktop, "touch", lambda: None)()   # adia o fechamento por ociosidade
     signature = json.dumps([action, x, y, text, keys, direction, to_x, to_y, name, url, query])
     previous = RECENT[-(REPEAT_LIMIT - 1):]
     if (action != "screenshot" and len(previous) == REPEAT_LIMIT - 1
@@ -898,8 +1059,8 @@ def _computer(action, x, y, text, keys, direction, amount, to_x, to_y, name, url
             combo = _normalize_keys(keys or text or "")
             if not combo:
                 raise DesktopError("keys is required for key, e.g. ctrl+l or enter")
-            if combo in DANGEROUS_KEYS and (confirm is None or not confirm(
-                    strings["confirm_key"].format(keys=combo))):
+            if combo in DANGEROUS_KEYS and not _confirm(strings["confirm_key"].format(keys=combo),
+                                                        kind="key", command=combo):
                 return "The user did not confirm; the key was not pressed."
             desktop.key(combo)
             done = f"Pressed {combo}"
@@ -928,6 +1089,11 @@ def _computer(action, x, y, text, keys, direction, amount, to_x, to_y, name, url
 # ==========================================
 # DEFINIÇÕES PARA O OLLAMA
 # ==========================================
+
+def _block_help():
+    from .panel_blocks import tool_help
+    return tool_help()
+
 
 def _tool(name, description, properties=None, required=None):
     return {"type": "function", "function": {
@@ -996,6 +1162,25 @@ def tools():
         _tool("take_screenshot", "Capture the user's screen and attach the image so you can see what they are "
                                   "looking at (it is also saved to their Pictures folder)."),
         _tool("lock_screen", "Lock the computer screen."),
+        _tool("system_status", "Current system usage: CPU, memory, swap, GPU, disks, temperatures and the "
+                               "busiest processes. Use when the user asks how the computer is doing or what is "
+                               "using resources. The numbers are also shown on screen as charts."),
+        _tool("show_panel", "Show a visual panel on the user's screen, built from blocks: use it whenever a "
+                            "visual helps (comparisons, numbers, charts, tables, lists, steps, schedules, "
+                            "weather, prices, recipes, summaries with key facts…). Compose the blocks freely. "
+                            f"Write every text in {panel_language}. Block types — " + _block_help(),
+              {"title": {"type": "string", "description": f"Short title in {panel_language}"},
+               "blocks": {"type": "array", "description": "Blocks in display order",
+                          "items": {"type": "object", "description": "A block: {type, ...its fields}"}},
+               "size": {"type": "string", "enum": ["normal", "wide"],
+                        "description": "wide for tables and charts with many columns"}},
+              ["title", "blocks"]),
+        _tool("show_text", "Show a text you wrote (message, email, post, summary, list, translation, code "
+                           "snippet…) on the user's screen with a copy button. Use it whenever the user asks you "
+                           "to write or draft something they will copy or keep; then just say it is on screen.",
+              {"title": {"type": "string", "description": "Short title, e.g. Email to the landlord"},
+               "text": {"type": "string", "description": "The complete text, ready to copy"}},
+              ["title", "text"]),
     ]
     if allow_computer and desktop is not None:
         result.append(_tool(
@@ -1027,7 +1212,9 @@ def tools():
         result.append(_tool(
             "run_command",
             "Run a bash command on the user's Linux computer only for tasks the other tools don't cover. "
-            "Do not use this to create or edit project code or launch applications. The user confirms by voice first.",
+            "Do not use this to create or edit project code or launch applications. The user confirms by voice "
+            "or with a button on screen first (in automatic mode, safe read-only commands and writes inside the "
+            "home folder run without asking).",
             {"command": {"type": "string"}, "reason": {"type": "string"}}, ["command"]))
     return result
 
@@ -1040,6 +1227,7 @@ FUNCTIONS = {
     "media_control": media_control, "take_screenshot": take_screenshot,
     "lock_screen": lock_screen, "run_command": run_command, "computer": computer,
     "read_file": read_file, "write_file": write_file, "read_page": read_page,
+    "system_status": system_status, "show_text": show_text, "show_panel": show_panel,
 }
 
 
@@ -1102,6 +1290,8 @@ def describe(name, arguments):
         return f"set_volume {get('percent') if get('percent') is not None else get('change')}"
     if name == "media_control":
         return f"media {get('action', '')}"
+    if name in ("show_text", "show_panel"):
+        return _short(f"{name} {get('title', '')}")
     return name
 
 

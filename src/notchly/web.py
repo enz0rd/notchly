@@ -380,6 +380,68 @@ def fetch_page(url, query=None, language="pt"):
 # DEVTOOLS (navegador da área da IA)
 # ==========================================
 
+# ---------- imagens de prévia (cards da pesquisa no painel) ----------
+
+IMAGE_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif"}
+IMAGE_MAX_BYTES = 2_000_000
+PREVIEW_HTML_BYTES = 400_000
+META_TAG = re.compile(r"<meta\b[^>]*>", re.I)
+META_ATTR = re.compile(r"([\w:-]+)\s*=\s*(\"[^\"]*\"|'[^']*')")
+PREVIEW_KEYS = ("og:image", "og:image:secure_url", "og:image:url", "twitter:image", "twitter:image:src")
+
+
+def _get_public(url, limit, accept):
+    """GET só em endereços públicos (inclusive nos redirecionamentos). Devolve (url final, tipo, bytes)."""
+    if not re.match(r"^https?://", url or "", re.I):
+        raise PageError("only http and https")
+    url = ascii_url(url)
+    if not public_host(urlparse(url).hostname):
+        raise PageError("only public addresses")
+    request = Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept})
+    try:
+        with build_opener(_CheckedRedirect).open(request, timeout=8) as response:
+            kind = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
+            return response.geturl(), kind, response.read(limit + 1)
+    except (HTTPError, URLError, TimeoutError, socket.timeout, ValueError) as error:
+        raise PageError(str(error)) from None
+
+
+def preview_image_url(page):
+    """URL da imagem de prévia (og:image / twitter:image) de uma página."""
+    for tag in META_TAG.findall(page):
+        attrs = {k.lower(): v[1:-1] for k, v in META_ATTR.findall(tag)}
+        key = (attrs.get("property") or attrs.get("name") or "").lower()
+        if key in PREVIEW_KEYS and attrs.get("content", "").strip():
+            return attrs["content"].strip()
+    return None
+
+
+def preview_image(page_url, dest, thumbnail=None):
+    """Baixa a miniatura do resultado (a do buscador ou a og:image da página) para `dest`
+    (sem extensão). Devolve o caminho salvo, ou None se não houver imagem utilizável."""
+    image_url = thumbnail
+    if not image_url:
+        try:
+            final, kind, raw = _get_public(page_url, PREVIEW_HTML_BYTES, "text/html,*/*;q=0.5")
+        except PageError:
+            return None
+        if "html" not in kind:
+            return None
+        found = preview_image_url(raw[:PREVIEW_HTML_BYTES].decode("utf-8", errors="replace"))
+        if not found:
+            return None
+        image_url = urljoin(final, found)
+    try:
+        _, kind, raw = _get_public(image_url, IMAGE_MAX_BYTES, "image/avif,image/webp,image/png,image/jpeg,*/*;q=0.5")
+    except PageError:
+        return None
+    if kind not in IMAGE_TYPES or len(raw) > IMAGE_MAX_BYTES or len(raw) < 200:
+        return None
+    path = Path(str(dest) + IMAGE_TYPES[kind])
+    path.write_bytes(raw)
+    return path
+
+
 class _WebSocket:
     """Cliente WebSocket mínimo (RFC 6455), só para o DevTools em 127.0.0.1."""
 
@@ -478,6 +540,29 @@ def devtools_ports(profile_dir):
         if 0 < port < 65536:
             ports.append(port)
     return ports
+
+
+def close_browsers(profile_dir):
+    """Fecha os navegadores da área da IA pelo DevTools (Browser.close): saída limpa,
+    sem o aviso de "fechou inesperadamente" na próxima abertura. Devolve quantos fechou."""
+    closed = 0
+    for file in Path(profile_dir).glob("*/DevToolsActivePort"):
+        try:
+            port, path = file.read_text().split()[:2]
+            if not (0 < int(port) < 65536 and path.startswith("/devtools/browser/")):
+                continue
+            socket_ = _WebSocket(f"ws://127.0.0.1:{int(port)}{path}", timeout=3)
+        except (OSError, ValueError, PageError):
+            continue   # arquivo antigo de um navegador que já fechou
+        try:
+            socket_.send(json.dumps({"id": 1, "method": "Browser.close"}))
+            closed += 1
+            socket_.recv()
+        except (OSError, ValueError, PageError):
+            pass   # o navegador costuma fechar antes de responder
+        finally:
+            socket_.close()
+    return closed
 
 
 def _tabs(port):
