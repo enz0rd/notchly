@@ -46,8 +46,10 @@ def main():
         setup_extras.set_autostart(False)
         return 0
     if command == "setup":
-        wizard = Path(__file__).resolve().parent / "notchly" / "wizard_qt.py"
-        return subprocess.call([sys.executable, "-s", str(wizard), *sys.argv[2:]])
+        arguments = sys.argv[2:]
+        screen = "manage_qt.py" if "--manage" in arguments else "wizard_qt.py"
+        script = Path(__file__).resolve().parent / "notchly" / screen
+        return subprocess.call([sys.executable, "-s", str(script), *(a for a in arguments if a != "--manage")])
     if command in ("run", "start", "stop"):
         from notchly import launcher
         if command == "run":

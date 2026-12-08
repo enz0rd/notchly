@@ -162,6 +162,32 @@ def snapshot(interval=0.5):
     }
 
 
+def vitals():
+    """Só o que os alertas usam, sem listar processos: % de memória e disco, temperaturas."""
+    temps = []
+    if system.MAC:
+        total = mac._out(["/usr/sbin/sysctl", "-n", "hw.memsize"])
+        used, total = mac.parse_vm_stat(mac._out(["/usr/bin/vm_stat"])), int(total) if total.isdigit() else 0
+        disks = mac._disk()
+    elif system.WINDOWS:
+        memory = windows._memory()[0]
+        used, total = memory["used"], memory["total"]
+        disks = windows._disks()
+    else:
+        info = _meminfo()
+        total = info.get("MemTotal", 0)
+        used = total - info.get("MemAvailable", 0)
+        disks = [d for d in _disks() if not os.statvfs(d["mount"]).f_flag & os.ST_RDONLY]
+        cpu = _cpu_temp()
+        if cpu is not None:
+            temps.append(("CPU", cpu))
+    if not system.MAC:
+        temps += [("GPU", gpu["temp"]) for gpu in _gpus()]
+    return {"memory": 100 * used / total if total else None,
+            "disks": [(d["mount"], 100 * d["used"] / d["total"]) for d in disks if d["total"]],
+            "temps": temps}
+
+
 def _gb(value):
     return f"{value / 2**30:.1f} GB"
 

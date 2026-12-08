@@ -5,6 +5,7 @@ e pelo notch Qt (notch_qt.py). Cada um só desenha o que está aqui.
 
 import math
 import random
+import time
 from collections import deque
 
 # Área fixa da superfície. O notch é desenhado dentro dela; a superfície
@@ -61,6 +62,7 @@ class NotchModel:
         self.label = ""
         self.detail = ""
         self.detail_alpha = Spring(0.0, omega=12.0, zeta=1.0)
+        self.timers = []          # [(fim em segundos da época, rótulo)], o mais próximo primeiro
 
         self.w = Spring(STATES["idle"]["w"])
         self.h = Spring(0.0)
@@ -108,6 +110,32 @@ class NotchModel:
             self.detail = text
         self.detail_alpha.target = 1.0 if text else 0.0
         self.wake()
+
+    def set_timers(self, timers):
+        found = []
+        for item in timers if isinstance(timers, list) else []:
+            try:
+                found.append((float(item["ends"]), " ".join(str(item.get("label") or "").split())))
+            except (KeyError, TypeError, ValueError, AttributeError):
+                continue
+        self.timers = sorted(found)
+        self.wake()
+
+    def timer_text(self, now=None):
+        """"04:59 · chá  +1" do timer que acaba primeiro; "" sem timers."""
+        if not self.timers:
+            return ""
+        ends, label = self.timers[0]
+        left = max(0, math.ceil(ends - (time.time() if now is None else now)))
+        hours, rest = divmod(left, 3600)
+        text = f"{rest // 60:02d}:{rest % 60:02d}"
+        if hours:
+            text = f"{hours}:{text}"
+        if label:
+            text += " · " + (label if len(label) <= 28 else label[:27] + "…")
+        if len(self.timers) > 1:
+            text += f"  +{len(self.timers) - 1}"
+        return text
 
     def set_level(self, rms):
         # RMS -> 0..1 em escala de decibéis (fala normal fica no meio)

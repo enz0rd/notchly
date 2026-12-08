@@ -40,6 +40,12 @@ DEFAULTS = {
     "notch_monitor": "",
     "ui": "gtk",                         # interface: "gtk" ou "qt" (experimental)
     "silence_seconds": 1.2,
+    "monitor_alerts": True,              # avisa memória alta, disco cheio e temperatura alta
+    "alert_memory": 90,                  # % de memória
+    "alert_disk": 95,                    # % de disco
+    "alert_temp": 95,                    # °C (CPU e GPU); processadores sob carga passam de 90 sem problema
+    "calendar_file": "",                 # .ics da agenda; vazio = agenda própria do Notchly
+    "notes_folder": "",                  # pasta das notas; vazio = Documentos/Notchly
 }
 
 

@@ -27,7 +27,8 @@ from PySide6.QtQuick import QQuickPaintedItem
 
 from notch_core import (BARS, CURSOR_COLOR, DEMO_CURSOR, DEMO_STATES, SURFACE_H, SURFACE_W,
                         STATES, CursorModel, NotchModel, demo_level, mix)
-from qt_common import Ticker, layer_window, mac_hide_from_dock, mac_over_menu_bar, plain_window, rgba, ui_fonts
+from qt_common import (Ticker, layer_window, mac_hide_from_dock, mac_over_menu_bar, plain_window, rgba,
+                       set_weight_axis, ui_fonts)
 
 # Área desenhada em volta do cursor: (HOTSPOT, HOTSPOT) é a ponta da seta
 CURSOR_W, CURSOR_H = 340, 56
@@ -39,8 +40,7 @@ def font(families, points, weight=QFont.Weight.Normal):
     result.setFamilies(families)
     result.setPixelSize(round(points * 96 / 72))   # mesmo tamanho dos "pt" do Pango
     result.setWeight(weight)
-    if hasattr(result, "setVariableAxis"):    # fonte variável: sem isto o negrito não aparece
-        result.setVariableAxis(QFont.Tag("wght"), float(weight.value))
+    set_weight_axis(result, weight.value)
     return result
 
 
@@ -78,7 +78,46 @@ def notch_path(cx, w, h):
     return path
 
 
+TIMER_COLOR = (1.0, 0.72, 0.30)
+TIMER_H = 28
+
+
+def paint_timer(painter, notch, cx):
+    """Contagem regressiva: um mini notch quando ele está escondido, uma pílula abaixo quando aberto."""
+    text = notch.timer_text()
+    if not text:
+        return
+    shown = min(max(notch.alpha.value, 0.0), 1.0)
+    face = font(ui_fonts("Inter", "Cantarell", "sans-serif"), 10, QFont.Weight.DemiBold)
+    metrics = QFontMetricsF(face)
+    width = metrics.horizontalAdvance(text) + 44
+    detail = min(max(notch.detail_alpha.value, 0.0), 1.0) if notch.detail else 0.0
+    for attached, alpha, top in ((True, 1.0 - shown, 0.0),
+                                 (False, shown * (1.0 - detail), max(notch.h.value, 0.0) + 8)):
+        if alpha < 0.01:
+            continue
+        if attached:
+            body = notch_path(cx, width, TIMER_H)
+        else:
+            body = QPainterPath()
+            body.addRoundedRect(QRectF(cx - width / 2, top, width, TIMER_H - 4), 12, 12)
+        mid = top + (TIMER_H if attached else TIMER_H - 4) / 2
+        painter.fillPath(body, rgba(0, 0, 0, 0.95 * alpha))
+        painter.strokePath(body, QPen(rgba(*TIMER_COLOR, 0.3 * alpha), 1.0))
+        left = cx - width / 2 + 16
+        # Reloginho: um anel com um ponteiro
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(rgba(*TIMER_COLOR, alpha), 1.6))
+        painter.drawEllipse(QPointF(left, mid), 6, 6)
+        painter.drawLine(QPointF(left, mid), QPointF(left, mid - 3.5))
+        painter.drawLine(QPointF(left, mid), QPointF(left + 2.8, mid))
+        painter.setFont(face)
+        painter.setPen(rgba(1, 1, 1, 0.92 * alpha))
+        painter.drawText(QPointF(left + 14, mid - metrics.height() / 2 + metrics.ascent()), text)
+
+
 def paint_notch(painter, notch, width):
+    paint_timer(painter, notch, width / 2)
     alpha = min(max(notch.alpha.value, 0.0), 1.0)
     h = max(notch.h.value, 0.0)
     w = max(notch.w.value, 0.0)
@@ -377,10 +416,24 @@ class NotchApp(QObject):
             self.notch.model.set_level(message["level"])
         if "detail" in message:
             self.notch.model.set_detail(message["detail"])
+        if "timers" in message:
+            self.set_timers(message["timers"])
         if "cursor" in message:
             self.cursor.model.set_cursor(message["cursor"])
         if "panel" in message and self.panel is not None:
             self.panel.handle(message["panel"])
+
+    def set_timers(self, timers):
+        """Escondido, o notch não anima: um relógio lento redesenha a contagem."""
+        self.notch.model.set_timers(timers)
+        if not hasattr(self, "second_timer"):
+            self.second_timer = QTimer(self)
+            self.second_timer.timeout.connect(self.notch.update)
+        if self.notch.model.timers:
+            self.second_timer.start(500)
+        else:
+            self.second_timer.stop()
+            self.notch.update()
 
     def read_stdin(self):
         sys.stdin.reconfigure(encoding="utf-8")

@@ -28,7 +28,7 @@ from notchly.catalog import (APP_ID, APP_NAME, DEDICATED_WAKE, LANGUAGES, SUGGES
                              WHISPER_MODELS)
 from notch_core import SURFACE_W, NotchModel  # noqa: E402
 from notch_qt import paint_notch  # noqa: E402
-from qt_common import Ticker, mac_activate, mac_hide_from_dock, rgba  # noqa: E402
+from qt_common import Ticker, mac_activate, mac_hide_from_dock, rgba, set_weight_axis  # noqa: E402
 
 TEXT_FONT, TITLE_FONT = "Onest", "Bricolage Grotesque"
 
@@ -93,8 +93,7 @@ def font(size, weight=400, family=TEXT_FONT, spacing=0.0):
     result = QFont(family)
     result.setPixelSize(size)
     result.setWeight(QFont.Weight(weight))
-    if hasattr(result, "setVariableAxis"):   # Qt >= 6.7: o peso das fontes variáveis
-        result.setVariableAxis(QFont.Tag("wght"), float(weight))
+    set_weight_axis(result, weight)
     if spacing:
         result.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, spacing)
     return result
@@ -742,12 +741,13 @@ class Wizard(QMainWindow):
         has_notch = notch_available()
         starts = (config_home / "autostart" / f"{APP_ID}.desktop").exists() if system.LINUX \
             else setup_extras.autostart_enabled()
-        autostart, menu, notch, update = self.card(column, [
+        autostart, menu, notch, update, alerts = self.card(column, [
             (T["autostart"], first or starts, None, True),
             (T["menu"], first or (data_home / "applications" / f"{APP_ID}.desktop").exists(), None, True),
             (T["notch"], bool(self.cfg["notch"] and has_notch), None if has_notch else T["notch_missing_qt"],
              has_notch),
-            (T["auto_update"], self.cfg.get("auto_update", True), None, True)])
+            (T["auto_update"], self.cfg.get("auto_update", True), None, True),
+            (T["alerts"], self.cfg.get("monitor_alerts", True), None, True)])
         # Fora do Linux a área da IA é um navegador, e precisa de um baseado em Chromium
         computer_hint = None
         if not system.LINUX:
@@ -765,6 +765,7 @@ class Wizard(QMainWindow):
             menu.hide()
         self.autostart_cb, self.menu_cb, self.notch_cb = autostart.switch, menu.switch, notch.switch
         self.update_cb, self.commands_cb = update.switch, commands.switch
+        self.alerts_cb = alerts.switch
         self.auto_cb, self.computer_cb = auto.switch, computer.switch
 
         column.addSpacing(18)
@@ -1199,6 +1200,7 @@ class Wizard(QMainWindow):
             "auto_mode": self.auto_cb.isChecked(),
             "notch": self.notch_cb.isChecked(),
             "auto_update": self.update_cb.isChecked(),
+            "monitor_alerts": self.alerts_cb.isChecked(),
             "searxng_url": self.searxng_entry.text(),
             "brave_api_key": self.brave_entry.text(),
             "ui": "qt",   # quem instala por aqui usa a interface em Qt

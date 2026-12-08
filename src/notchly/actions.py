@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -26,7 +27,7 @@ from urllib.parse import parse_qs, quote_plus, unquote, urlparse
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from . import mac, system, web, windows
+from . import history, mac, organizer, system, web, windows
 from .catalog import GENERIC_APPS
 from .config import clean_env
 
@@ -45,6 +46,11 @@ strings = {}            # textos do idioma escolhido
 allow_commands = True
 allow_computer = True
 TMP = Path(tempfile.gettempdir())
+history_file = None     # registro das ações (organizer.setup)
+untrusted_seen = False  # o pedido atual leu páginas, arquivos ou telas
+user_text = ""          # o que o usuário disse no pedido atual
+# Ferramentas que trazem texto de fora para dentro da conversa
+UNTRUSTED_SOURCES = {"web_search", "read_page", "read_file", "take_screenshot", "computer", "run_command"}
 
 
 class DesktopError(RuntimeError):
@@ -1016,6 +1022,8 @@ def _capture():
 
 def reset_task():
     """Começo de um novo pedido: esquece o histórico de ações repetidas."""
+    global untrusted_seen
+    untrusted_seen = False
     LAST_VIRTUAL_URL.clear()
     RECENT.clear()
     USER_OPENS.clear()
@@ -1268,6 +1276,7 @@ def tools():
                "text": {"type": "string", "description": "The complete text, ready to copy"}},
               ["title", "text"]),
     ]
+    result += organizer.tools(_tool)
     if allow_computer and desktop is not None:
         limits = ("On this computer your desktop is ONLY a web browser: open_app does not work there and "
                   "browser shortcuts like ctrl+l do not exist. " if getattr(desktop, "browser_only", False) else "")
@@ -1317,7 +1326,9 @@ FUNCTIONS = {
     "lock_screen": lock_screen, "run_command": run_command, "computer": computer,
     "read_file": read_file, "write_file": write_file, "read_page": read_page,
     "system_status": system_status, "show_text": show_text, "show_panel": show_panel,
+    **organizer.FUNCTIONS,
 }
+organizer.actions = sys.modules[__name__]
 
 
 DETAIL_CHARS = 90
@@ -1381,10 +1392,14 @@ def describe(name, arguments):
         return f"media {get('action', '')}"
     if name in ("show_text", "show_panel"):
         return _short(f"{name} {get('title', '')}")
+    if name in organizer.FUNCTIONS:
+        about = next((get(k) for k in ("text", "title", "name", "key", "query", "which") if get(k)), "")
+        return _short(f"{name} {get('action', '')} {about}".rstrip())
     return name
 
 
 def call(name, arguments):
+    global untrusted_seen
     function = FUNCTIONS.get(name)
     if function is None:
         return f"Unknown tool: {name}"
@@ -1397,12 +1412,19 @@ def call(name, arguments):
     if name in CACHEABLE and key in CALL_CACHE:
         return ("You already made this exact call in this request; nothing new was done. "
                 f"Use the earlier result and move on to the next step: {CALL_CACHE[key]}")
+    if name in UNTRUSTED_SOURCES:
+        untrusted_seen = True
     try:
         result = function(**(arguments or {}))
         if name in CACHEABLE and isinstance(result, str):
             CALL_CACHE[key] = result
-        return result
     except TypeError as error:
-        return f"Invalid arguments for {name}: {error}"
+        result = f"Invalid arguments for {name}: {error}"
     except Exception as error:
-        return f"Error running {name}: {error}"
+        result = f"Error running {name}: {error}"
+    if history_file is not None and name != "action_history":
+        text = result.get("message", "") if isinstance(result, dict) else result
+        # De páginas e arquivos fica só que foi lido, não o que estava escrito
+        history.record(history_file, describe(name, arguments),
+                       "done" if name in ("read_file", "read_page", "preferences", "notes") else text)
+    return result

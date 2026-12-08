@@ -5,6 +5,7 @@
 #                     (ou abre as configurações se ele já estiver rodando)
 #   --setup           abre o instalador / configurações
 #   --quick           só nome, frase e idioma (usado pelo ícone na bandeja)
+#   --manage          rotinas e agendas conectadas
 #   --run             roda o assistente em segundo plano (usado no autostart)
 #   --engine          roda o assistente no terminal (para depuração)
 #   --demo            demonstra o notch e cursor visual sem microfone
@@ -66,22 +67,29 @@ preferred_ui() {
     fi
 }
 
-# Abre o instalador da interface preferida; sem as bibliotecas dela, o da outra
+# Abre o instalador (ou, com --manage, a tela de rotinas e agendas) da interface
+# preferida; sem as bibliotecas dela, o da outra
 setup() {
-    local py toolkit order="gtk qt"
+    local py toolkit order="gtk qt" qt_script="wizard_qt.py" gtk_script="setup_wizard.py"
+    if [ "${1:-}" = "--manage" ]; then
+        shift
+        qt_script="manage_qt.py" gtk_script="manage_gtk.py"
+    fi
     [ "$(preferred_ui)" = qt ] && order="qt gtk"
     for toolkit in $order; do
         py="$(find_${toolkit}_python)" || continue
         if [ "$toolkit" = qt ]; then
-            exec "$py" -s "$HERE/usr/app/notchly/wizard_qt.py" "$@"
+            exec "$py" -s "$HERE/usr/app/notchly/$qt_script" "$@"
         fi
-        exec "$py" -s "$HERE/usr/app/notchly/setup_wizard.py" "$@"
+        exec "$py" -s "$HERE/usr/app/notchly/$gtk_script" "$@"
     done
-    local hint="sudo dnf install python3-gobject gtk4 gtk4-layer-shell"
+    local hint="sudo dnf install python3-gobject gobject-introspection gtk4 gtk4-layer-shell"
     if command -v apt >/dev/null; then
-        hint="sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-gtk4layershell-1.0"
+        hint="sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-4.0"
+        # O Ubuntu 24.04 não tem o gtk4-layer-shell: citá-lo faria o comando inteiro falhar
+        apt-cache show gir1.2-gtk4layershell-1.0 >/dev/null 2>&1 && hint="$hint gir1.2-gtk4layershell-1.0 libgtk4-layer-shell0"
     elif command -v pacman >/dev/null; then
-        hint="sudo pacman -S python-gobject gtk4 gtk4-layer-shell"
+        hint="sudo pacman -S python-gobject python-cairo gtk4 gtk4-layer-shell"
     elif command -v zypper >/dev/null; then
         hint="sudo zypper install python3-gobject-Gdk typelib-1_0-Gtk-4_0 gtk4-layer-shell"
     fi
@@ -99,7 +107,7 @@ demo() {
         message "A demonstração precisa de Python GTK4 no sistema."
         return 1
     fi
-    lib="$(ldconfig -p | awk '$1=="libgtk4-layer-shell.so.0" && /x86-64/ {print $NF; exit}')"
+    lib="$(PATH="$PATH:/usr/sbin:/sbin" ldconfig -p | awk '$1=="libgtk4-layer-shell.so.0" && /x86-64/ {print $NF; exit}')"
     if [[ -z "$lib" ]]; then
         message "A demonstração precisa de gtk4-layer-shell e de um compositor Wayland compatível."
         return 1
@@ -141,6 +149,7 @@ run_loop() {
 case "$1" in
     --setup)     setup ;;
     --quick)     setup --quick ;;
+    --manage)    setup --manage ;;
     --demo)      demo ;;
     --run)       run_loop ;;
     --engine)    shift; engine "$@" ;;
@@ -165,5 +174,5 @@ case "$1" in
             run_loop
         fi
         ;;
-    *) echo "Uso: $0 [--setup|--quick|--demo|--run|--engine|--stop|--uninstall]" >&2; exit 2 ;;
+    *) echo "Uso: $0 [--setup|--quick|--manage|--demo|--run|--engine|--stop|--uninstall]" >&2; exit 2 ;;
 esac

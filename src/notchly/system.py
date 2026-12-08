@@ -16,6 +16,28 @@ LINUX = sys.platform.startswith("linux")
 WINDOWS = sys.platform == "win32"
 MAC = sys.platform == "darwin"
 NAME = "Windows" if WINDOWS else "macOS" if MAC else "Linux"
+LAYER_SHELL_LIBS = ("/usr/lib64/libgtk4-layer-shell.so.0", "/usr/lib/x86_64-linux-gnu/libgtk4-layer-shell.so.0",
+                    "/usr/lib/libgtk4-layer-shell.so.0")
+
+
+def find_layer_shell_lib():
+    """Caminho do gtk4-layer-shell, ou None. No Debian o ldconfig (/usr/sbin) fica fora
+    do PATH do usuário, então os lugares conhecidos também são conferidos."""
+    try:
+        out = subprocess.run(["ldconfig", "-p"], capture_output=True, text=True).stdout
+    except OSError:
+        out = ""
+    for line in out.splitlines():
+        if "libgtk4-layer-shell.so" in line and "x86-64" in line and "=>" in line:
+            return line.split("=>")[-1].strip()
+    return next((path for path in LAYER_SHELL_LIBS if os.path.exists(path)), None)
+
+
+def gtk_notch_possible(env=None):
+    """O notch GTK precisa de um Wayland com layer-shell: o GNOME não tem, nem o X11.
+    Nesses casos vale o notch Qt, que abre uma janela no X/XWayland."""
+    env = os.environ if env is None else env
+    return bool(env.get("WAYLAND_DISPLAY")) and "GNOME" not in env.get("XDG_CURRENT_DESKTOP", "").upper()
 
 
 def trust_certificates():

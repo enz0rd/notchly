@@ -152,6 +152,54 @@ públicos e nenhum botão capaz de executar comandos. O painel some sozinho depo
   o projeto num editor instalado quando você pede.
 - **Ícone na bandeja**: pausar a escuta, trocar nome e idioma, ligar o modo automático, sair.
 
+### Organização do dia a dia
+- **Lembretes e timers**: "me avise em 10 minutos", "lembra de pagar a conta amanhã às 9h". Dá para
+  listar, editar e cancelar. No horário há notificação, aviso sonoro e voz (depois do pedido em
+  andamento, se houver); o que venceu com o computador desligado é avisado ao abrir.
+  O timer fica com a contagem regressiva visível no topo da tela; ao criar um lembrete, um
+  compromisso ou uma nota, o painel mostra o dia na agenda ou o texto salvo.
+- **Agenda**: "o que tenho hoje?", "marca reunião sexta às 15h". Há uma agenda `.ics` local
+  (`"calendar_file"` no `config.json` aponta para outra) e dá para conectar Google, Outlook e iCloud
+  (veja [Agendas online](#agendas-online)).
+- **Notas rápidas** em Markdown, na pasta `Notchly` dos seus Documentos (`"notes_folder"` muda),
+  com busca por palavras.
+- **Rotinas**: "modo foco" dispara várias ações, com espera entre elas. Crie e edite na tela
+  **Rotinas e agendas** (menu do ícone na bandeja, atalho do programa no menu ou `notchly --manage`).
+  Elas ficam no `routines.json`, ao lado do `config.json`, que também pode ser editado à mão.
+  Cada passo mantém as confirmações de sempre:
+
+  ```json
+  {"modo foco": [{"tool": "close_app", "arguments": {"name": "Discord"}},
+                 {"wait": 2},
+                 {"tool": "set_volume", "arguments": {"mute": true}}]}
+  ```
+- **Preferências**: "lembra que eu moro em Curitiba"; "o que você sabe sobre mim?" e "esquece"
+  mostram e apagam. Ficam só neste computador, e por isso **ficam desligadas quando o cérebro é o
+  Claude Code**.
+- **Alertas do computador** quando a memória passa de 90%, o disco de 95% ou a temperatura de 95 °C
+  (limites ajustáveis por voz; liga e desliga nas configurações). Temperaturas só no Linux e, para
+  GPUs NVIDIA, no Windows.
+- **Registro de ações**: "o que você fez?" mostra o que foi executado no computador.
+
+### Agendas online
+
+Na tela **Rotinas e agendas**, aba **Agendas**. O assistente passa a ler os compromissos das contas
+conectadas, e os novos vão para a agenda que você escolher (se a conta estiver fora do ar, ficam na
+local e ele avisa). Apagar pede confirmação.
+
+| Conta | O que você precisa criar uma vez |
+| --- | --- |
+| **Google** | no [Google Cloud](https://console.cloud.google.com/apis/credentials): ativar a Google Calendar API e criar um cliente OAuth do tipo **App para computador**. Publique o app na tela de consentimento: em modo de teste o login expira em 7 dias. O aviso de "app não verificado" é esperado |
+| **Outlook** | no [Microsoft Entra](https://entra.microsoft.com/): um registro de aplicativo para contas organizacionais e pessoais, com a plataforma **Aplicativos móveis e de desktop** e `http://localhost`. A Microsoft pode exigir uma conta do Azure para registrar |
+| **iCloud** | em [account.apple.com](https://account.apple.com/): uma **senha específica de app** (não é a senha do Apple ID) |
+
+O login do Google e do Outlook acontece no navegador. As credenciais ficam só no seu computador, em
+`calendar_accounts.json`, na pasta de dados, legível apenas pelo seu usuário; as ferramentas de arquivo da IA não alcançam essa pasta;
+não há criptografia nem uso do chaveiro do sistema. Com o **Claude Code** como cérebro, os
+compromissos consultados são enviados a ele, como o resto da conversa.
+
+Limites: no iCloud, apagar um compromisso repetido apaga a série; no Google e no Outlook, só aquele dia.
+
 ### Modo automático <sub>(desligado por padrão)</sub>
 Comandos de leitura (`ls`, `df`, `git status`…) e escritas que só criam ou acrescentam arquivos
 na sua pasta pessoal (fora de pastas ocultas) rodam sem perguntar, assim como gravar os arquivos
@@ -240,6 +288,7 @@ sudo apt install ./notchly_*_amd64.deb         # Ubuntu, Debian
 |---|---|
 | `--setup` | todas as configurações |
 | `--quick` | só nome e idioma |
+| `--manage` | rotinas e agendas conectadas |
 | `--demo` | notch sem microfone |
 | `--run` | segundo plano |
 | `--engine` | no terminal, para depurar |
@@ -250,6 +299,10 @@ sudo apt install ./notchly_*_amd64.deb         # Ubuntu, Debian
 | configuração | `~/.config/notchly/config.json` |
 | modelos | `~/.local/share/notchly/models/` |
 | log | `~/.local/state/notchly/notchly.log` |
+| rotinas | `~/.config/notchly/routines.json` |
+| lembretes, agenda, preferências | `~/.local/share/notchly/` (`reminders.json`, `agenda.ics`, `memory.json`, `calendar_accounts.json`) |
+| registro de ações | `~/.local/state/notchly/actions.jsonl` |
+| notas | pasta `Notchly` em Documentos |
 
 ## Windows e macOS (experimental)
 
@@ -287,6 +340,9 @@ Diferenças em relação ao Linux:
 | configuração | `%APPDATA%\notchly\config.json` | `~/Library/Application Support/notchly/config.json` |
 | modelos | `%LOCALAPPDATA%\notchly\models\` | `~/Library/Application Support/notchly/models/` |
 | log | `%LOCALAPPDATA%\notchly\notchly.log` | `~/Library/Logs/notchly/notchly.log` |
+| rotinas | `%APPDATA%\notchly\routines.json` | `~/Library/Application Support/notchly/routines.json` |
+| lembretes, agenda, preferências | `%LOCALAPPDATA%\notchly\` | `~/Library/Application Support/notchly/` |
+| registro de ações | `%LOCALAPPDATA%\notchly\actions.jsonl` | `~/Library/Logs/notchly/actions.jsonl` |
 
 ## Claude Code (experimental)
 
@@ -337,14 +393,25 @@ instala). No Linux:
 - PipeWire (`pw-record`/`pw-play`) ou PulseAudio (`parec`/`paplay`).
 - [Ollama](https://ollama.com) (o instalador oferece instalar).
 - Notch e painel: `gtk4-layer-shell` e um compositor Wayland com layer-shell (KDE Plasma,
-  Hyprland, Sway…). No GNOME eles ficam desligados; o resto funciona.
+  Hyprland, Sway…). No GNOME e no X11 o Notchly usa o notch em Qt, que precisa do PySide6
+  do sistema (tabela abaixo). O Ubuntu 24.04 não tem nenhum dos dois nos repositórios: lá o
+  assistente funciona sem notch.
 - Python do sistema com GTK4 para o instalador, o notch e a bandeja:
 
   | Distribuição | Comando |
   |---|---|
-  | Fedora | `sudo dnf install python3-gobject gtk4 gtk4-layer-shell` |
-  | Ubuntu/Debian | `sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-gtk4layershell-1.0` |
-  | Arch | `sudo pacman -S python-gobject gtk4 gtk4-layer-shell` |
+  | Fedora | `sudo dnf install python3-gobject gobject-introspection gtk4 gtk4-layer-shell` |
+  | Debian 13, Ubuntu 26.04 | `sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-gtk4layershell-1.0 libgtk4-layer-shell0` |
+  | Ubuntu 24.04 (sem notch) | `sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-4.0` |
+  | Arch | `sudo pacman -S python-gobject python-cairo gtk4 gtk4-layer-shell` |
+
+- Só no GNOME ou no X11, para ter o notch:
+
+  | Distribuição | Comando |
+  |---|---|
+  | Fedora | `sudo dnf install python3-pyside6` |
+  | Debian 13, Ubuntu 26.04 | `sudo apt install python3-pyside6.qtqml python3-pyside6.qtquick python3-pyside6.qtwidgets qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-layouts` |
+  | Arch | `sudo pacman -S pyside6` |
 
 - Área de trabalho da IA: Xephyr (Fedora: `xorg-x11-server-Xephyr`, Ubuntu/Debian:
   `xserver-xephyr`, Arch: `xorg-server-xephyr`) e um modelo do Ollama com visão (ex.:

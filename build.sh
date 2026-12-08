@@ -188,11 +188,15 @@ Exec=notchly
 Icon=notchly
 Terminal=false
 Categories=Utility;Accessibility;
-Actions=configure;
+Actions=configure;manage;
 
 [Desktop Action configure]
 Name=Configurar Notchly
 Exec=notchly --setup
+
+[Desktop Action manage]
+Name=Rotinas e agendas
+Exec=notchly --manage
 DESKTOP
 }
 
@@ -208,7 +212,8 @@ Version: $VERSION
 Architecture: amd64
 Maintainer: Notchly <noreply@github.com>
 Installed-Size: $(du -sk "$DEBROOT" | cut -f1)
-Recommends: python3-gi, gir1.2-gtk-4.0, gir1.2-gtk4layershell-1.0, pipewire-bin, xserver-xephyr
+Recommends: python3-gi, python3-gi-cairo, gir1.2-gtk-4.0, gir1.2-gtk4layershell-1.0, libgtk4-layer-shell0, pipewire-bin, xserver-xephyr
+Suggests: python3-pyside6.qtqml, python3-pyside6.qtquick, python3-pyside6.qtwidgets, qml6-module-qtquick, qml6-module-qtquick-window, qml6-module-qtquick-layouts
 Section: utils
 Priority: optional
 Homepage: https://github.com/enz0rd/notchly
@@ -248,7 +253,8 @@ License:        GPL-3.0-only
 URL:            https://github.com/enz0rd/notchly
 BuildArch:      x86_64
 AutoReqProv:    no
-Recommends:     python3-gobject, gtk4, gtk4-layer-shell, pipewire-utils, xorg-x11-server-Xephyr
+Recommends:     python3-gobject, gobject-introspection, gtk4, gtk4-layer-shell, pipewire-utils, xorg-x11-server-Xephyr
+Suggests:       python3-pyside6
 
 %description
 $DESCRIPTION

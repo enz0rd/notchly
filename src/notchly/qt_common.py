@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QElapsedTimer, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QFontDatabase
+from PySide6.QtGui import QColor, QFont, QFontDatabase
 from PySide6.QtQml import QQmlComponent, QQmlContext
 from PySide6.QtQuick import QQuickWindow
 
@@ -37,6 +37,15 @@ def ui_fonts(*linux):
     for path in sorted((Path(__file__).resolve().parent / "fonts").glob("Onest*.ttf")):
         QFontDatabase.addApplicationFont(str(path))    # carregar de novo não faz mal
     return ["Onest", *linux]
+
+
+def set_weight_axis(font, weight):
+    """Peso das fontes variáveis (sem isto o negrito não aparece). O PySide6 6.8, do Debian 13,
+    não cria o QFont.Tag a partir de um texto: lá vale só o setWeight."""
+    try:
+        font.setVariableAxis(QFont.Tag("wght"), float(weight))
+    except (AttributeError, TypeError):
+        pass
 
 
 def rgba(r, g, b, a=1.0):

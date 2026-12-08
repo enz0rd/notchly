@@ -42,6 +42,7 @@ def load_fonts():
 load_fonts()
 
 from notchly import config  # noqa: E402
+from notchly import system as platform_layer  # noqa: E402
 from notchly.catalog import APP_ID, APP_NAME, DEDICATED_WAKE, LANGUAGES, SUGGESTED_LLMS, WHISPER_MODELS  # noqa: E402
 from notchly.wizard_core import (INSTALL_STEPS, RUNNING_FROM_APPIMAGE, STEP_PAGES, MicMeter, auto_phrase,  # noqa: E402
                                  build_config, bundled, ensure_voice, ensure_vosk, install_ollama,
@@ -194,12 +195,14 @@ window.wizard {
 # UTILITÁRIOS
 # ==========================================
 
-def layer_shell_available():
-    try:
-        out = subprocess.run(["ldconfig", "-p"], capture_output=True, text=True).stdout
-    except OSError:
-        return False
-    return "libgtk4-layer-shell" in out
+def notch_support():
+    """(o notch pode ser usado, chave do aviso quando não pode). No GNOME e no X11 é o notch Qt."""
+    if platform_layer.gtk_notch_possible():
+        return platform_layer.find_layer_shell_lib() is not None, "notch_missing"
+    qt = bool(os.environ.get("DISPLAY")) and subprocess.run(
+        [sys.executable, "-c", "import PySide6.QtQml, PySide6.QtQuick, PySide6.QtWidgets"],
+        capture_output=True).returncode == 0
+    return qt, "notch_missing_gnome"
 
 
 def label(text, css=None, wrap=True, xalign=0.0):
@@ -556,7 +559,7 @@ class Wizard(Gtk.ApplicationWindow):
         # Ao reconfigurar, mantém o que já estava instalado
         first = not config.is_configured()
         config_home, data_home = xdg_config_home(), xdg_data_home()
-        has_layer = layer_shell_available()
+        has_notch, notch_hint = notch_support()
         system = card()
         row, self.autostart_cb = setting_row(
             T["autostart"], first or (config_home / "autostart" / f"{APP_ID}.desktop").exists(), first=True)
@@ -564,10 +567,12 @@ class Wizard(Gtk.ApplicationWindow):
         row, self.menu_cb = setting_row(
             T["menu"], first or (data_home / "applications" / f"{APP_ID}.desktop").exists())
         system.append(row)
-        row, self.notch_cb = setting_row(T["notch"], self.cfg["notch"] and has_layer,
-                                         hint=None if has_layer else T["notch_missing"], sensitive=has_layer)
+        row, self.notch_cb = setting_row(T["notch"], self.cfg["notch"] and has_notch,
+                                         hint=None if has_notch else T[notch_hint], sensitive=has_notch)
         system.append(row)
         row, self.update_cb = setting_row(T["auto_update"], self.cfg.get("auto_update", True))
+        system.append(row)
+        row, self.alerts_cb = setting_row(T["alerts"], self.cfg.get("monitor_alerts", True))
         system.append(row)
         box.append(system)
 
@@ -1015,6 +1020,7 @@ class Wizard(Gtk.ApplicationWindow):
             "auto_mode": self.auto_cb.get_active(),
             "notch": self.notch_cb.get_active(),
             "auto_update": self.update_cb.get_active(),
+            "monitor_alerts": self.alerts_cb.get_active(),
             "searxng_url": self.searxng_entry.get_text(),
             "brave_api_key": self.brave_entry.get_text(),
         })

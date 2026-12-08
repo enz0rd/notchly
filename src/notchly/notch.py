@@ -9,6 +9,7 @@ processo de voz. Recebe eventos JSON, um por linha, pela entrada padrão:
      "text": "rótulo opcional"}
     {"level": 0.034}          # RMS do áudio (microfone ou voz do Jarvis)
     {"detail": "$ ls -la"}    # ação em andamento, mostrada embaixo do notch ("" esconde)
+    {"timers": [{"ends": 1790000000, "label": "chá"}]}   # contagem regressiva ([] esconde)
 
 Precisa de LD_PRELOAD apontando para libgtk4-layer-shell (o motor define).
 Teste visual do notch e cursor:  ./notch.py --demo (não envia cliques reais)
@@ -91,6 +92,8 @@ class Notch(NotchModel, Gtk.DrawingArea):
         cr.paint()
         cr.set_operator(cairo.OPERATOR_OVER)
 
+        self.draw_timer(cr, width / 2)
+
         alpha = min(max(self.alpha.value, 0.0), 1.0)
         h = max(self.h.value, 0.0)
         w = max(self.w.value, 0.0)
@@ -146,6 +149,64 @@ class Notch(NotchModel, Gtk.DrawingArea):
             self.draw_dots(cr, (x0 + x1) / 2, mid, h, content, r, g, b)
         else:
             self.draw_wave(cr, x0, x1, mid, h, content, r, g, b)
+
+    def draw_timer(self, cr, cx):
+        """Contagem regressiva: um mini notch quando ele está escondido, uma pílula abaixo quando aberto."""
+        text = self.timer_text()
+        if not text:
+            return
+        shown = min(max(self.alpha.value, 0.0), 1.0)
+        layout = PangoCairo.create_layout(cr)
+        layout.set_font_description(Pango.FontDescription.from_string("Inter, Cantarell, Sans Semi-Bold 10"))
+        layout.set_text(text, -1)
+        tw, th = layout.get_pixel_size()
+        width = tw + 44
+        detail = min(max(self.detail_alpha.value, 0.0), 1.0) if self.detail else 0.0
+        for attached, alpha, top in ((True, 1.0 - shown, 0.0),
+                                     (False, shown * (1.0 - detail), max(self.h.value, 0.0) + 8)):
+            if alpha < 0.01:
+                continue
+            height = 28 if attached else 24
+            if attached:
+                self.notch_path(cr, cx, width, height)
+            else:
+                rad, x = height / 2, cx - width / 2
+                cr.new_path()
+                cr.arc(x + rad, top + rad, rad, math.pi / 2, math.pi * 1.5)
+                cr.arc(x + width - rad, top + rad, rad, -math.pi / 2, math.pi / 2)
+                cr.close_path()
+            cr.set_source_rgba(0, 0, 0, 0.95 * alpha)
+            cr.fill_preserve()
+            cr.set_source_rgba(1.0, 0.72, 0.30, 0.3 * alpha)
+            cr.set_line_width(1.0)
+            cr.stroke()
+            mid, left = top + height / 2, cx - width / 2 + 16
+            # Reloginho: um anel com um ponteiro
+            cr.set_source_rgba(1.0, 0.72, 0.30, alpha)
+            cr.set_line_width(1.6)
+            cr.new_sub_path()
+            cr.arc(left, mid, 6, 0, math.tau)
+            cr.move_to(left, mid - 3.5)
+            cr.line_to(left, mid)
+            cr.line_to(left + 2.8, mid)
+            cr.stroke()
+            cr.move_to(left + 14, mid - th / 2)
+            cr.set_source_rgba(1, 1, 1, 0.92 * alpha)
+            PangoCairo.show_layout(cr, layout)
+
+    def on_second(self):
+        """Escondido, o notch não anima: um relógio lento redesenha a contagem."""
+        self.queue_draw()
+        if self.timers:
+            return GLib.SOURCE_CONTINUE
+        self.second_source = None
+        return GLib.SOURCE_REMOVE
+
+    def show_timers(self, timers):
+        self.set_timers(timers)
+        if self.timers and getattr(self, "second_source", None) is None:
+            self.second_source = GLib.timeout_add(500, self.on_second)
+        self.queue_draw()
 
     def draw_orb(self, cr, x, y, radius, alpha, r, g, b):
         if radius <= 0.5:
@@ -440,6 +501,8 @@ class NotchApp(Gtk.Application):
             self.notch.set_level(message["level"])
         if "detail" in message:
             self.notch.set_detail(message["detail"])
+        if "timers" in message:
+            self.notch.show_timers(message["timers"])
         if "cursor" in message:
             self.cursor.set_cursor(message["cursor"])
         if "panel" in message and getattr(self, "panel", None) is not None:

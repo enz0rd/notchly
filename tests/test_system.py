@@ -271,5 +271,18 @@ class PortableAudio(unittest.TestCase):
             self.assertEqual(streams[-1].calls, ["start", "abort", "close"])
 
 
+class LinuxNotchTest(unittest.TestCase):
+    def test_gtk_notch_only_on_wayland_outside_gnome(self):
+        for env, expected in (({"WAYLAND_DISPLAY": "wayland-0", "XDG_CURRENT_DESKTOP": "KDE"}, True),
+                              ({"WAYLAND_DISPLAY": "wayland-0", "XDG_CURRENT_DESKTOP": "ubuntu:GNOME"}, False),
+                              ({"XDG_CURRENT_DESKTOP": "XFCE", "DISPLAY": ":0"}, False)):
+            self.assertEqual(system.gtk_notch_possible(env), expected, env)
+
+    def test_layer_shell_is_found_without_ldconfig(self):
+        with mock.patch.object(system.subprocess, "run", side_effect=FileNotFoundError), \
+                mock.patch.object(system.os.path, "exists", lambda p: "x86_64-linux-gnu" in p):
+            self.assertIn("x86_64-linux-gnu", system.find_layer_shell_lib())
+
+
 if __name__ == "__main__":
     unittest.main()

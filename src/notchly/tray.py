@@ -7,7 +7,7 @@ funcionar em KDE, Cinnamon, XFCE, Waybar e GNOME (com a extensão AppIndicator).
 
 Protocolo com o motor (JSON, uma mensagem por linha):
   entrada  {"name": "Sofia", "phrase": "ei sofia", "paused": false, "lang": "pt-BR"}
-  saída    {"action": "pause" | "resume" | "auto_mode_on" | "auto_mode_off" | "quick_settings" | "settings" | "quit"}
+  saída    {"action": "pause" | "resume" | "auto_mode_on" | "auto_mode_off" | "manage" | "quick_settings" | "settings" | "quit"}
 """
 
 import json

@@ -105,8 +105,10 @@ UI = {
         "auto_mode_hint": "Leitura (ls, df, git status…) e escritas que só criam arquivos na sua pasta pessoal. sudo, rm, sobrescrever com comandos e qualquer coisa fora da pasta pessoal continuam pedindo confirmação.",
         "notch": "Mostrar o notch animado no topo da tela",
         "notch_missing": "O notch precisa de gtk4-layer-shell no sistema e de um ambiente KDE, Hyprland, Sway ou similar.",
+        "notch_missing_gnome": "No GNOME e no X11 o notch precisa do PySide6 (Qt) instalado no sistema.",
         "notch_missing_qt": "O notch precisa do layer-shell-qt (KDE, Hyprland, Sway ou similar) ou de um servidor X.",
         "auto_update": "Buscar e instalar atualizações automaticamente",
+        "alerts": "Avisar quando a memória, o disco ou a temperatura estiverem altos",
         "search_h": "Pesquisa na internet (opcional; sem isso usa o DuckDuckGo, que às vezes pede verificação)",
         "searxng": "Endereço de uma instância SearXNG (ex.: http://localhost:8888)",
         "brave_key": "Chave da API do Brave Search",
@@ -189,8 +191,10 @@ UI = {
         "auto_mode_hint": "Read-only commands (ls, df, git status…) and writes that only create files in your home folder. sudo, rm, overwriting with commands and anything outside your home folder are still confirmed.",
         "notch": "Show the animated notch at the top of the screen",
         "notch_missing": "The notch needs gtk4-layer-shell and a KDE, Hyprland, Sway or similar desktop.",
+        "notch_missing_gnome": "On GNOME and X11 the notch needs PySide6 (Qt) installed on the system.",
         "notch_missing_qt": "The notch needs layer-shell-qt (KDE, Hyprland, Sway or similar) or an X server.",
         "auto_update": "Check for and install updates automatically",
+        "alerts": "Warn when memory, disk or temperature run high",
         "search_h": "Web search (optional; without it DuckDuckGo is used, which sometimes asks for verification)",
         "searxng": "SearXNG instance address (e.g. http://localhost:8888)",
         "brave_key": "Brave Search API key",
@@ -273,8 +277,10 @@ UI = {
         "auto_mode_hint": "Lectura (ls, df, git status…) y escrituras que solo crean archivos en tu carpeta personal. sudo, rm, sobrescribir con comandos y todo lo de fuera de tu carpeta siguen pidiendo confirmación.",
         "notch": "Mostrar el notch animado en la parte superior de la pantalla",
         "notch_missing": "El notch necesita gtk4-layer-shell y un escritorio KDE, Hyprland, Sway o similar.",
+        "notch_missing_gnome": "En GNOME y X11 el notch necesita PySide6 (Qt) instalado en el sistema.",
         "notch_missing_qt": "El notch necesita layer-shell-qt (KDE, Hyprland, Sway o similar) o un servidor X.",
         "auto_update": "Buscar e instalar actualizaciones automáticamente",
+        "alerts": "Avisar cuando la memoria, el disco o la temperatura estén altos",
         "search_h": "Búsqueda en internet (opcional; sin esto se usa DuckDuckGo, que a veces pide verificación)",
         "searxng": "Dirección de una instancia SearXNG (ej.: http://localhost:8888)",
         "brave_key": "Clave de la API de Brave Search",
@@ -358,8 +364,10 @@ UI = {
         "auto_mode_hint": "Lecture (ls, df, git status…) et écritures qui ne font que créer des fichiers dans ton dossier personnel. sudo, rm, l'écrasement par commande et tout ce qui est hors du dossier restent confirmés.",
         "notch": "Afficher le notch animé en haut de l'écran",
         "notch_missing": "Le notch nécessite gtk4-layer-shell et un bureau KDE, Hyprland, Sway ou similaire.",
+        "notch_missing_gnome": "Sous GNOME et X11, le notch nécessite PySide6 (Qt) installé sur le système.",
         "notch_missing_qt": "Le notch nécessite layer-shell-qt (KDE, Hyprland, Sway ou similaire) ou un serveur X.",
         "auto_update": "Rechercher et installer les mises à jour automatiquement",
+        "alerts": "Prévenir quand la mémoire, le disque ou la température sont élevés",
         "search_h": "Recherche sur internet (facultatif ; sinon DuckDuckGo, qui demande parfois une vérification)",
         "searxng": "Adresse d'une instance SearXNG (ex. : http://localhost:8888)",
         "brave_key": "Clé de l'API Brave Search",
@@ -442,8 +450,10 @@ UI = {
         "auto_mode_hint": "Lesebefehle (ls, df, git status…) und Schreibvorgänge, die nur Dateien im Home-Ordner anlegen. sudo, rm, Überschreiben per Befehl und alles außerhalb des Home-Ordners werden weiter bestätigt.",
         "notch": "Animierte Notch oben am Bildschirm anzeigen",
         "notch_missing": "Die Notch braucht gtk4-layer-shell und einen KDE-, Hyprland-, Sway- oder ähnlichen Desktop.",
+        "notch_missing_gnome": "Unter GNOME und X11 braucht die Notch ein installiertes PySide6 (Qt).",
         "notch_missing_qt": "Die Notch braucht layer-shell-qt (KDE, Hyprland, Sway oder ähnlich) oder einen X-Server.",
         "auto_update": "Updates automatisch suchen und installieren",
+        "alerts": "Warnen, wenn Arbeitsspeicher, Festplatte oder Temperatur hoch sind",
         "search_h": "Websuche (optional; sonst wird DuckDuckGo verwendet, das manchmal eine Prüfung verlangt)",
         "searxng": "Adresse einer SearXNG-Instanz (z. B. http://localhost:8888)",
         "brave_key": "Brave-Search-API-Schlüssel",
@@ -526,8 +536,10 @@ UI = {
         "auto_mode_hint": "Lettura (ls, df, git status…) e scritture che creano solo file nella cartella personale. sudo, rm, sovrascrivere con comandi e tutto ciò che è fuori dalla cartella chiedono sempre conferma.",
         "notch": "Mostra il notch animato in cima allo schermo",
         "notch_missing": "Il notch richiede gtk4-layer-shell e un desktop KDE, Hyprland, Sway o simile.",
+        "notch_missing_gnome": "Su GNOME e X11 il notch richiede PySide6 (Qt) installato nel sistema.",
         "notch_missing_qt": "Il notch richiede layer-shell-qt (KDE, Hyprland, Sway o simile) o un server X.",
         "auto_update": "Cerca e installa gli aggiornamenti automaticamente",
+        "alerts": "Avvisa quando memoria, disco o temperatura sono alti",
         "search_h": "Ricerca su internet (facoltativa; altrimenti si usa DuckDuckGo, che a volte chiede una verifica)",
         "searxng": "Indirizzo di un'istanza SearXNG (es.: http://localhost:8888)",
         "brave_key": "Chiave dell'API di Brave Search",
@@ -952,6 +964,8 @@ def write_desktop_files(T, cfg, launcher, autostart, menu):
         quoted = "env APPIMAGELAUNCHER_DISABLE=1 " + quoted
     name = cfg["name"]
     configure = T["configure"]
+    from .manage_core import texts as manage_texts
+    manage = manage_texts(cfg.get("language", "en-US"))["menu"]
 
     menu_file = data_home / "applications" / f"{APP_ID}.desktop"
     if menu:
@@ -959,8 +973,9 @@ def write_desktop_files(T, cfg, launcher, autostart, menu):
         menu_file.write_text(
             "[Desktop Entry]\nType=Application\n"
             f"Name={name}\nComment={APP_NAME}\nExec={quoted}\nIcon={APP_ID}\n"
-            "Terminal=false\nCategories=Utility;Accessibility;\nActions=configure;\n\n"
-            f"[Desktop Action configure]\nName={configure} {name}\nExec={quoted} --setup\n")
+            "Terminal=false\nCategories=Utility;Accessibility;\nActions=configure;manage;\n\n"
+            f"[Desktop Action configure]\nName={configure} {name}\nExec={quoted} --setup\n\n"
+            f"[Desktop Action manage]\nName={manage}\nExec={quoted} --manage\n")
     else:
         menu_file.unlink(missing_ok=True)
 
