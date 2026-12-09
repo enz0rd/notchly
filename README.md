@@ -142,6 +142,8 @@ públicos e nenhum botão capaz de executar comandos. O painel some sozinho depo
   lidos por extenso em cada idioma. As vozes [Piper](https://github.com/OHF-Voice/piper1-gpl)
   continuam disponíveis como opção mais leve. Os pesos do Supertonic (licença OpenRAIL-M) são
   baixados pelo instalador, não vêm na AppImage.
+- **Volume da voz** nas configurações, de 0 a 150%, também usado pelo botão "Ouvir". No Linux a
+  voz sai num canal próprio, "Notchly", no controle de volume do sistema.
 
 ### Ações no computador
 - Abrir e fechar apps, abrir sites e pastas, volume, controle de mídia, captura de tela,
@@ -235,6 +237,9 @@ usa um perfil separado, sem as suas contas. Teclas como <kbd>Alt</kbd>+<kbd>F4</
 - O navegador da área de trabalho da IA fecha quando não é mais usado e só abre de novo quando
   uma tarefa precisa dele.
 - O notch para de redesenhar enquanto está escondido.
+- O whisper.cpp usa a variante mais rápida do processador (AVX2, AVX-512…), escolhida ao abrir.
+- Só na CPU, o Ollama pode levar alguns minutos na primeira resposta: as ferramentas ocupam cerca
+  de 5 mil tokens. O Notchly espera até 10 minutos antes de desistir.
 
 ### Atualizações e instalador
 - **Atualização automática**: verifica as releases do GitHub a cada 6 horas. A AppImage nova é
@@ -390,11 +395,14 @@ instala). No Linux:
 
 - x86_64 com **glibc 2.34+ e libstdc++ do GCC 13.2+**, ou glibc 2.38+.
   Na prática: Ubuntu 24.04+, Debian 13+, Fedora 39+, Arch e derivados.
-- PipeWire (`pw-record`/`pw-play`) ou PulseAudio (`parec`/`paplay`).
+- PipeWire 1.0+ (`pw-record`/`pw-play`) ou PulseAudio (`parec`/`paplay`).
 - [Ollama](https://ollama.com) (o instalador oferece instalar).
 - Notch e painel: `gtk4-layer-shell` e um compositor Wayland com layer-shell (KDE Plasma,
   Hyprland, Sway…). No GNOME e no X11 o Notchly usa o notch em Qt, com o PySide6 que já vem
-  no pacote (ou o do sistema, se houver).
+  no pacote (ou o do sistema, se houver). Ele usa as bibliotecas X11 do sistema (`libxcb-icccm`,
+  `libxcb-image`, `libxcb-keysyms`, `libxkbcommon-x11`…, presentes nas instalações com desktop);
+  se faltar alguma, o notch fica desligado e a configuração mostra quais instalar.
+- Bandeja no GNOME: extensão AppIndicator (já vem ativada no Ubuntu).
 - Python do sistema com GTK4 para o instalador, o notch e a bandeja:
 
   | Distribuição | Comando |
@@ -436,7 +444,7 @@ flowchart LR
 | Fala → texto | [whisper.cpp](https://github.com/ggml-org/whisper.cpp) |
 | Resposta e ações | Ollama com *tool calling* |
 | Texto → fala | [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) (ONNX, padrão) ou [Piper](https://github.com/OHF-Voice/piper1-gpl) |
-| Notch, painel e instalador | GTK4 + gtk4-layer-shell no Linux; Qt (PySide6) no Windows e no macOS |
+| Notch, painel e instalador | GTK4 + gtk4-layer-shell no Linux (notch em Qt no GNOME e no X11); Qt (PySide6) no Windows e no macOS |
 | Bandeja | StatusNotifierItem + DBusMenu via Gio no Linux; Qt no Windows e no macOS |
 
 Em português "hey" não existe no vocabulário do Vosk, então a frase padrão é "ei &lt;nome&gt;".
@@ -452,12 +460,17 @@ Em português "hey" não existe no vocabulário do Vosk, então a frase padrão 
 
 <br>
 
-Precisa de `bash`, `curl`, `git`, `cmake`, `gcc`/`g++` e `mksquashfs`. Na primeira execução
+Precisa de `bash`, `curl`, `git`, `cmake`, `gcc`/`g++`, `mksquashfs` e da `libxcb-cursor`
+(Fedora: `xcb-util-cursor`, Debian/Ubuntu: `libxcb-cursor0`), que vai embutida para o notch em Qt
+(`XCB_CURSOR=/caminho/libxcb-cursor.so.0` para usar outra cópia). Na primeira execução
 baixa para `cache/` o Python portátil
 ([python-build-standalone](https://github.com/astral-sh/python-build-standalone)), o runtime do
 AppImage, o whisper.cpp (commit fixo) e os modelos do openWakeWord, conferindo os checksums. O
-whisper.cpp é compilado com todas as variantes de CPU (escolhidas em tempo de execução) e com
-`src/build-support/glibc-compat.h` para não exigir uma glibc nova.
+whisper.cpp é compilado com todas as variantes de CPU (escolhidas em tempo de execução), com
+`src/build-support/glibc-compat.h` e com `-mtls-dialect=gnu` para não exigir uma glibc nova: sem
+essa opção, o GCC 15+ faria as variantes AVX2 em diante exigirem a glibc 2.42, e as distros mais
+antigas ficariam só com a mais lenta. O build para com erro se essa exigência voltar ou se o
+plugin X11 do Qt embutido ficar sem alguma biblioteca.
 
 Gera em `dist/` a AppImage e, com as mesmas peças, `notchly_<versão>_amd64.deb` (precisa de
 `dpkg-deb`) e `notchly-<versão>-1.x86_64.rpm` (precisa de `rpmbuild`); sem a ferramenta, o pacote
@@ -530,7 +543,7 @@ Notchly é software livre, distribuído sob a [GNU General Public License v3.0](
 
 Os modelos `hey_jarvis` do openWakeWord embutidos nos pacotes são **CC BY-NC-SA 4.0**: eles só
 podem ser redistribuídos para uso não comercial. Os demais componentes seguem suas próprias
-licenças (whisper.cpp MIT, Vosk Apache 2.0, Piper GPL-3.0, ONNX Runtime MIT, Python PSF; no Windows e no macOS,
+licenças (whisper.cpp MIT, Vosk Apache 2.0, Piper GPL-3.0, ONNX Runtime MIT, Python PSF,
 Qt/PySide6 LGPL-3.0).
 As fontes do instalador, [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) e
 [Onest](https://github.com/simpals/onest), são distribuídas sob a SIL Open Font License 1.1
