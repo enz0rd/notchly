@@ -147,6 +147,8 @@ def whisper_cli(arch):
              f"-DCMAKE_C_COMPILER={tools / 'cc'}", f"-DCMAKE_CXX_COMPILER={tools / 'c++'}",
              f"-DCMAKE_AR={tools / 'ar'}", f"-DCMAKE_RANLIB={tools / 'ranlib'}",
              "-DCMAKE_OSX_SYSROOT=/", "-DCMAKE_OSX_ARCHITECTURES=", "-DBUILD_SHARED_LIBS=OFF",
+             # o cmake 4 exige o install_name_tool da Apple para o macOS; o build estático nunca o chama
+             f"-DCMAKE_INSTALL_NAME_TOOL={shutil.which('true') or '/bin/true'}",
              "-DGGML_NATIVE=OFF", *ARCHS[arch]["ggml"],
              "-DGGML_METAL=OFF", "-DGGML_ACCELERATE=OFF", "-DGGML_BLAS=OFF", "-DGGML_OPENMP=OFF",
              "-DGGML_CCACHE=OFF", "-DWHISPER_BUILD_TESTS=OFF", "-DWHISPER_BUILD_SERVER=OFF",
