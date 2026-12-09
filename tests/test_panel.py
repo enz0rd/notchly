@@ -391,3 +391,49 @@ class NotchEventsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QtNotchFallbackTest(unittest.TestCase):
+    """No GNOME sem PySide6 no sistema, o notch Qt roda no Python embutido (com o PySide6 dele)."""
+
+    def start(self, has_bundled_qt, missing=()):
+        client = engine.NotchClient()
+        spec = SimpleNamespace(origin="/opt/notchly/PySide6/__init__.py")
+        with mock.patch.object(engine.system, "LINUX", True), \
+             mock.patch.object(engine.system, "gtk_notch_possible", return_value=False), \
+             mock.patch.object(engine.system, "missing_qt_libs", return_value=list(missing)), \
+             mock.patch.object(engine, "find_system_python_with_qt", return_value=None), \
+             mock.patch.object(engine.importlib.util, "find_spec",
+                               return_value=spec if has_bundled_qt else None), \
+             mock.patch.object(engine.subprocess, "Popen") as popen, \
+             mock.patch.object(engine.threading, "Thread"), \
+             mock.patch.object(engine, "log") as log:
+            client.start()
+        self.log = log
+        return popen
+
+    def test_uses_bundled_python_on_gnome(self):
+        popen = self.start(has_bundled_qt=True)
+        self.assertEqual(popen.call_args.args[0][0], engine.sys.executable)
+        self.assertEqual(popen.call_args.args[0][-1], str(engine.NOTCH_QT_SCRIPT))
+
+    def test_no_notch_without_any_pyside6(self):
+        self.start(has_bundled_qt=False).assert_not_called()
+
+    def test_no_notch_when_x11_libs_are_missing(self):
+        self.start(has_bundled_qt=True, missing=["libxcb-icccm.so.4"]).assert_not_called()
+        self.assertIn("libxcb-icccm.so.4", self.log.call_args.args[0])
+
+
+class MissingQtLibsTest(unittest.TestCase):
+    def test_lists_only_libraries_not_found(self):
+        from notchly import system
+        with tempfile.TemporaryDirectory() as folder:
+            plugin = Path(folder) / "Qt" / "plugins" / "platforms" / "libqxcb.so"
+            plugin.parent.mkdir(parents=True)
+            plugin.touch()
+            ldd = SimpleNamespace(stdout="\tlibxcb.so.1 => /usr/lib/libxcb.so.1 (0x1)\n"
+                                         "\tlibxcb-icccm.so.4 => not found\n")
+            with mock.patch.object(system.subprocess, "run", return_value=ldd):
+                self.assertEqual(system.missing_qt_libs(folder), ["libxcb-icccm.so.4"])
+            self.assertEqual(system.missing_qt_libs(Path(folder) / "nada"), ["libqxcb.so"])

@@ -6,6 +6,7 @@ embutir PortAudio nem bibliotecas de áudio.
 Fora do Linux o áudio passa pelo PortAudio (ver audio_portable.py).
 """
 
+import functools
 import json
 import queue
 import shutil
@@ -164,12 +165,52 @@ def rms(frame):
 PLAY_LEAD = 0.15  # quanto o áudio enviado pode ficar à frente do que já tocou (s)
 
 
-def play(audio, rate, stop_event=None, on_chunk=None):
+def play(audio, rate, stop_event=None, on_chunk=None, volume=1.0):
     """Toca áudio float32 mono em blocos e permite interromper a reprodução."""
-    return play_stream([audio], rate, stop_event=stop_event, on_chunk=on_chunk)
+    return play_stream([audio], rate, stop_event=stop_event, on_chunk=on_chunk, volume=volume)
 
 
-def play_stream(chunks, rate, stop_event=None, on_chunk=None):
+def voice_gain(cfg):
+    """voice_volume (0–150 %) da configuração como fator de ganho."""
+    try:
+        return min(max(float(cfg.get("voice_volume", 100)), 0.0), 150.0) / 100
+    except (TypeError, ValueError):
+        return 1.0
+
+
+@functools.lru_cache(maxsize=None)
+def pw_play_help():
+    """O --help do pw-play: as opções mudam entre versões do PipeWire ("" se não deu para ler)."""
+    try:
+        result = subprocess.run(["pw-play", "--help"], capture_output=True, text=True,
+                                timeout=5, env=clean_env())
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return result.stdout + result.stderr
+
+
+def pw_play_command(rate):
+    """pw-play só com as opções que esta versão conhece: uma opção desconhecida faz ele sair
+    sem tocar nada. O --raw só existe a partir do PipeWire 1.2 (o 1.0, do Ubuntu 24.04, já lê
+    o stdin como áudio cru quando recebe --rate/--channels/--format)."""
+    help_text = pw_play_help()
+
+    def known(option):
+        return not help_text or option in help_text     # sem o --help: supõe versão nova
+
+    cmd = ["pw-play"]
+    if known("--raw"):
+        cmd.append("--raw")
+    # Papel e nome próprios: o WirePlumber guarda o volume por media.role, e o padrão
+    # do pw-play ("Music") herdaria o volume salvo de qualquer outro stream de música
+    if known("--media-role"):
+        cmd += ["--media-role", "Assistant"]
+    if known("--properties"):
+        cmd += ["-P", '{ application.name = "Notchly" application.icon-name = "notchly" }']
+    return cmd + ["--rate", str(rate), "--channels", "1", "--format", "f32", "-"]
+
+
+def play_stream(chunks, rate, stop_event=None, on_chunk=None, volume=1.0):
     """Toca uma sequência de trechos float32 mono num único processo de saída.
 
     Os trechos podem ir chegando (um gerador): a reprodução começa no primeiro
@@ -179,7 +220,7 @@ def play_stream(chunks, rate, stop_event=None, on_chunk=None):
     if not system.LINUX:
         cmd = None      # PortAudio, sem processo de saída
     elif shutil.which("pw-play"):
-        cmd = ["pw-play", "--raw", "--rate", str(rate), "--channels", "1", "--format", "f32", "-"]
+        cmd = pw_play_command(rate)
     elif shutil.which("paplay"):
         cmd = ["paplay", "--raw", f"--rate={rate}", "--channels=1", "--format=float32le"]
     else:
@@ -196,7 +237,7 @@ def play_stream(chunks, rate, stop_event=None, on_chunk=None):
         for audio in chunks:
             if stopped():
                 break
-            audio = np.clip(np.asarray(audio, dtype=np.float32).reshape(-1), -1.0, 1.0)
+            audio = np.clip(np.asarray(audio, dtype=np.float32).reshape(-1) * volume, -1.0, 1.0)
             if proc is None and cmd is None:
                 from . import audio_portable
                 proc = audio_portable.Player(rate)

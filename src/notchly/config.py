@@ -20,6 +20,7 @@ DEFAULTS = {
     "wake_phrase": "hey jarvis",
     "wake_engine": "openwakeword",       # ou "vosk"
     "voice": "supertonic-F1",
+    "voice_volume": 100,                 # % do volume da voz (0–150; acima de 100 amplifica)
     "microphone": "",                    # node.name do PipeWire; vazio = padrão
     "whisper_model": "small",
     "ollama_url": "http://127.0.0.1:11434",

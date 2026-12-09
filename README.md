@@ -393,19 +393,18 @@ instala). No Linux:
 - PipeWire (`pw-record`/`pw-play`) ou PulseAudio (`parec`/`paplay`).
 - [Ollama](https://ollama.com) (o instalador oferece instalar).
 - Notch e painel: `gtk4-layer-shell` e um compositor Wayland com layer-shell (KDE Plasma,
-  Hyprland, Sway…). No GNOME e no X11 o Notchly usa o notch em Qt, que precisa do PySide6
-  do sistema (tabela abaixo). O Ubuntu 24.04 não tem nenhum dos dois nos repositórios: lá o
-  assistente funciona sem notch.
+  Hyprland, Sway…). No GNOME e no X11 o Notchly usa o notch em Qt, com o PySide6 que já vem
+  no pacote (ou o do sistema, se houver).
 - Python do sistema com GTK4 para o instalador, o notch e a bandeja:
 
   | Distribuição | Comando |
   |---|---|
   | Fedora | `sudo dnf install python3-gobject gobject-introspection gtk4 gtk4-layer-shell` |
   | Debian 13, Ubuntu 26.04 | `sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-gtk4layershell-1.0 libgtk4-layer-shell0` |
-  | Ubuntu 24.04 (sem notch) | `sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-4.0` |
+  | Ubuntu 24.04 | `sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-4.0` |
   | Arch | `sudo pacman -S python-gobject python-cairo gtk4 gtk4-layer-shell` |
 
-- Só no GNOME ou no X11, para ter o notch:
+- Opcional: PySide6 do sistema, usado no lugar do que vem no pacote:
 
   | Distribuição | Comando |
   |---|---|

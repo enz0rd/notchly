@@ -42,6 +42,7 @@ def load_fonts():
 load_fonts()
 
 from notchly import config  # noqa: E402
+from notchly.wizard_core import BUNDLED_PYTHON  # noqa: E402
 from notchly import system as platform_layer  # noqa: E402
 from notchly.catalog import APP_ID, APP_NAME, DEDICATED_WAKE, LANGUAGES, SUGGESTED_LLMS, WHISPER_MODELS  # noqa: E402
 from notchly.wizard_core import (INSTALL_STEPS, RUNNING_FROM_APPIMAGE, STEP_PAGES, MicMeter, auto_phrase,  # noqa: E402
@@ -196,13 +197,20 @@ window.wizard {
 # ==========================================
 
 def notch_support():
-    """(o notch pode ser usado, chave do aviso quando não pode). No GNOME e no X11 é o notch Qt."""
+    """(o notch pode ser usado, chave do aviso quando não pode, valores do aviso).
+    No GNOME e no X11 é o notch Qt: com o PySide6 do sistema ou o embutido na AppImage/.deb."""
     if platform_layer.gtk_notch_possible():
-        return platform_layer.find_layer_shell_lib() is not None, "notch_missing"
-    qt = bool(os.environ.get("DISPLAY")) and subprocess.run(
-        [sys.executable, "-c", "import PySide6.QtQml, PySide6.QtQuick, PySide6.QtWidgets"],
-        capture_output=True).returncode == 0
-    return qt, "notch_missing_gnome"
+        return platform_layer.find_layer_shell_lib() is not None, "notch_missing", {}
+    if not os.environ.get("DISPLAY"):
+        return False, "notch_missing_gnome", {}
+    if subprocess.run([sys.executable, "-c", "import PySide6.QtQml, PySide6.QtQuick, PySide6.QtWidgets"],
+                      capture_output=True).returncode == 0:
+        return True, "notch_missing_gnome", {}
+    bundled_qt = next(BUNDLED_PYTHON.parents[1].glob("lib/python3*/site-packages/PySide6"), None)
+    if bundled_qt is None:
+        return False, "notch_missing_gnome", {}
+    missing = platform_layer.missing_qt_libs(bundled_qt)
+    return not missing, "notch_missing_libs", {"libs": ", ".join(missing)}
 
 
 def label(text, css=None, wrap=True, xalign=0.0):
@@ -486,6 +494,16 @@ class Wizard(Gtk.ApplicationWindow):
         box.append(self.voice_progress)
         self.fill_voices()
 
+        box.append(label(T["voice_volume"], "field-label"))
+        self.volume_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 150, 5)
+        self.volume_scale.set_value(self.cfg.get("voice_volume", 100))
+        self.volume_scale.add_mark(100, Gtk.PositionType.BOTTOM, None)
+        self.volume_scale.set_draw_value(True)
+        self.volume_scale.set_value_pos(Gtk.PositionType.RIGHT)
+        if hasattr(self.volume_scale, "set_format_value_func"):    # GTK 4.10+
+            self.volume_scale.set_format_value_func(lambda _scale, value: f"{value:.0f}%")
+        box.append(self.volume_scale)
+
         box.append(label(T["mic"], "field-label"))
         self.mic_dd = Gtk.DropDown()
         self.mic_dd.connect("notify::selected", lambda *_: self.restart_meter())
@@ -559,7 +577,7 @@ class Wizard(Gtk.ApplicationWindow):
         # Ao reconfigurar, mantém o que já estava instalado
         first = not config.is_configured()
         config_home, data_home = xdg_config_home(), xdg_data_home()
-        has_notch, notch_hint = notch_support()
+        has_notch, notch_hint, hint_values = notch_support()
         system = card()
         row, self.autostart_cb = setting_row(
             T["autostart"], first or (config_home / "autostart" / f"{APP_ID}.desktop").exists(), first=True)
@@ -568,7 +586,8 @@ class Wizard(Gtk.ApplicationWindow):
             T["menu"], first or (data_home / "applications" / f"{APP_ID}.desktop").exists())
         system.append(row)
         row, self.notch_cb = setting_row(T["notch"], self.cfg["notch"] and has_notch,
-                                         hint=None if has_notch else T[notch_hint], sensitive=has_notch)
+                                         hint=None if has_notch else T[notch_hint].format(**hint_values),
+                                         sensitive=has_notch)
         system.append(row)
         row, self.update_cb = setting_row(T["auto_update"], self.cfg.get("auto_update", True))
         system.append(row)
@@ -823,6 +842,7 @@ class Wizard(Gtk.ApplicationWindow):
     def on_preview(self, *_):
         voice = self.voice()
         text = T["preview_text"].format(name=self.name_entry.get_text().strip(), phrase=self.phrase())
+        volume = str(round(self.volume_scale.get_value()))
         self.preview_btn.set_sensitive(False)
         self.voice_progress.set_visible(True)
         self.voice_progress.set_fraction(0.0)
@@ -832,7 +852,7 @@ class Wizard(Gtk.ApplicationWindow):
             try:
                 ensure_voice(voice, lambda f: GLib.idle_add(self.voice_progress.set_fraction, f))
                 GLib.idle_add(self.status.set_text, "")
-                result = bundled("preview-voice", voice["id"], text, self.language())
+                result = bundled("preview-voice", voice["id"], text, self.language(), volume)
             except Exception as error:
                 result = {"error": str(error)}
             GLib.idle_add(done, result)
@@ -1010,6 +1030,7 @@ class Wizard(Gtk.ApplicationWindow):
             "language": self.language(),
             "wake_phrase": self.phrase(),
             "voice": self.voice()["id"],
+            "voice_volume": round(self.volume_scale.get_value()),
             "microphone": self.microphone(),
             "whisper_model": self.whisper_keys[self.whisper_dd.get_selected()],
             "ollama_model": self.model(),

@@ -46,6 +46,10 @@ class FakeStdin:
         pass
 
 
+MODERN_PW_PLAY = "--raw --media-role --properties --rate --channels --format"
+PIPEWIRE_1_0_HELP = "      --media-role   Set media role\n  -P  --properties   Set node properties\n"
+
+
 class FakeProcess:
     def __init__(self):
         self.stdin = FakeStdin()
@@ -117,6 +121,7 @@ class ConversationTests(unittest.TestCase):
         stop = threading.Event()
         stop.set()
         with patch.object(audio.shutil, "which", return_value="pw-play"), \
+             patch.object(audio, "pw_play_help", return_value=MODERN_PW_PLAY), \
              patch.object(audio.subprocess, "Popen", return_value=process) as popen:
             completed = audio.play(np.ones(1600, dtype=np.float32), 16000, stop_event=stop)
         self.assertFalse(completed)
@@ -133,6 +138,7 @@ class ConversationTests(unittest.TestCase):
             yield np.ones(1600, dtype=np.float32)
 
         with patch.object(audio.shutil, "which", return_value="pw-play"), \
+             patch.object(audio, "pw_play_help", return_value=MODERN_PW_PLAY), \
              patch.object(audio.subprocess, "Popen", return_value=process) as popen:
             completed = audio.play_stream(chunks(), 16000, stop_event=stop)
         self.assertFalse(completed)
@@ -143,12 +149,48 @@ class ConversationTests(unittest.TestCase):
     def test_audio_stream_uses_one_player_for_all_sentences(self):
         process = FakeProcess()
         with patch.object(audio.shutil, "which", return_value="pw-play"), \
+             patch.object(audio, "pw_play_help", return_value=MODERN_PW_PLAY), \
              patch.object(audio.subprocess, "Popen", return_value=process) as popen:
             completed = audio.play_stream(
                 [np.zeros(800, dtype=np.float32), np.ones(800, dtype=np.float32)], 16000)
         self.assertTrue(completed)
         popen.assert_called_once()
         self.assertEqual(len(process.stdin.writes), 2)
+
+    def test_old_pipewire_plays_raw_without_raw_flag(self):
+        process = FakeProcess()
+        with patch.object(audio.shutil, "which", return_value="pw-play"), \
+             patch.object(audio, "pw_play_help", return_value=PIPEWIRE_1_0_HELP), \
+             patch.object(audio.subprocess, "Popen", return_value=process) as popen:
+            completed = audio.play(np.ones(800, dtype=np.float32), 16000)
+        self.assertTrue(completed)
+        cmd = popen.call_args.args[0]
+        self.assertNotIn("--raw", cmd)
+        self.assertEqual(cmd[cmd.index("--rate") + 1], "16000")
+        self.assertEqual(cmd[cmd.index("--media-role") + 1], "Assistant")
+        self.assertEqual(len(process.stdin.writes), 1)
+
+    def test_pw_play_skips_options_this_version_does_not_know(self):
+        with patch.object(audio, "pw_play_help", return_value="      --media-role   Set media role\n"):
+            cmd = audio.pw_play_command(16000)
+        self.assertNotIn("--raw", cmd)
+        self.assertNotIn("-P", cmd)
+        self.assertIn("--media-role", cmd)
+        with patch.object(audio, "pw_play_help", return_value=""):
+            self.assertIn("--raw", audio.pw_play_command(16000))   # sem --help: versão nova
+
+    def test_voice_volume_scales_and_clips(self):
+        process = FakeProcess()
+        with patch.object(audio.shutil, "which", return_value="pw-play"), \
+             patch.object(audio, "pw_play_help", return_value=MODERN_PW_PLAY), \
+             patch.object(audio.subprocess, "Popen", return_value=process):
+            audio.play(np.full(800, 0.8, dtype=np.float32), 16000,
+                       volume=audio.voice_gain({"voice_volume": 150}))
+        self.assertEqual(float(np.frombuffer(process.stdin.writes[0], dtype=np.float32).max()), 1.0)
+        self.assertEqual(audio.voice_gain({"voice_volume": 50}), 0.5)
+        self.assertEqual(audio.voice_gain({"voice_volume": 900}), 1.5)
+        self.assertEqual(audio.voice_gain({"voice_volume": "x"}), 1.0)
+        self.assertEqual(audio.voice_gain({}), 1.0)
 
     def test_wake_during_speech_sets_interruption(self):
         assistant = object.__new__(Assistant)
@@ -441,6 +483,7 @@ class ProjectCreationTests(unittest.TestCase):
         process = FakeProcess()
         levels = []
         with patch.object(audio.shutil, "which", return_value="pw-play"), \
+             patch.object(audio, "pw_play_help", return_value=MODERN_PW_PLAY), \
              patch.object(audio.subprocess, "Popen", return_value=process):
             completed = audio.play(np.ones(1600, dtype=np.float32), 16000, on_chunk=levels.append)
 

@@ -15,14 +15,15 @@ def check_words(model_dir, phrase):
     return {"missing": missing_words(model_dir, phrase)}
 
 
-def preview_voice(voice_id, text, language=None):
+def preview_voice(voice_id, text, language=None, volume=100):
     import threading
 
     from . import audio, tts
 
     voice = tts.load(voice_id, language or "pt-BR")
     stop = threading.Event()
-    audio.play_stream(tts.stream(voice, text, stop), voice.sample_rate)
+    audio.play_stream(tts.stream(voice, text, stop), voice.sample_rate,
+                      volume=audio.voice_gain({"voice_volume": volume}))
     stop.set()
     return {"ok": True}
 
@@ -34,7 +35,8 @@ def main(args):
         if args[:1] == ["check-words"]:
             result = check_words(args[1], args[2])
         elif args[:1] == ["preview-voice"]:
-            result = preview_voice(args[1], args[2], args[3] if len(args) > 3 else None)
+            result = preview_voice(args[1], args[2], args[3] if len(args) > 3 else None,
+                                   args[4] if len(args) > 4 else 100)
         else:
             result = {"error": f"unknown helper: {args}"}
     except Exception as error:

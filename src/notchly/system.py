@@ -20,6 +20,19 @@ LAYER_SHELL_LIBS = ("/usr/lib64/libgtk4-layer-shell.so.0", "/usr/lib/x86_64-linu
                     "/usr/lib/libgtk4-layer-shell.so.0")
 
 
+def missing_qt_libs(pyside_dir):
+    """Bibliotecas do sistema que faltam ao plugin xcb do Qt embutido ([] = ele carrega).
+    O PySide6 do pacote traz o Qt, mas o plugin xcb usa as libs X11 do sistema."""
+    plugin = Path(pyside_dir) / "Qt" / "plugins" / "platforms" / "libqxcb.so"
+    if not plugin.exists():
+        return ["libqxcb.so"]
+    try:
+        out = subprocess.run(["ldd", str(plugin)], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []       # sem ldd não dá para saber: tenta abrir mesmo assim
+    return sorted({line.split()[0] for line in out.splitlines() if "not found" in line})
+
+
 def find_layer_shell_lib():
     """Caminho do gtk4-layer-shell, ou None. No Debian o ldconfig (/usr/sbin) fica fora
     do PATH do usuário, então os lugares conhecidos também são conferidos."""

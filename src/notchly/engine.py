@@ -176,6 +176,14 @@ class NotchClient:
         # No GNOME e no X11 o notch GTK não existe: usa o Qt sem mudar o resto da interface
         qt_only = system.LINUX and self.ui != "qt" and not system.gtk_notch_possible(env)
         python = find_system_python_with_qt() if self.ui == "qt" or qt_only else None
+        bundled_qt = importlib.util.find_spec("PySide6") if not python and qt_only else None
+        if bundled_qt:
+            # PySide6 embutido: o GNOME e o X11 não usam o layer-shell-qt
+            missing = system.missing_qt_libs(Path(bundled_qt.origin).parent)
+            if missing:
+                log("Notch desativado: faltam no sistema bibliotecas do X11 para o Qt: " + ", ".join(missing))
+                return
+            python = sys.executable
         if python:
             script = NOTCH_QT_SCRIPT
         elif not system.LINUX:
@@ -325,6 +333,7 @@ def drop_old_images(messages):
 
 
 OLD_PAGE_CHARS = 1500
+OLLAMA_CONTEXT = 10240   # as ferramentas ocupam ~5 mil tokens
 
 
 def shorten_old_pages(messages):
@@ -639,7 +648,7 @@ class Assistant:
                                 on_error=lambda error: log(f"Erro na síntese de voz: {error}"),
                                 language=getattr(self, "expected_language", None))
             audio.play_stream(chunks, self.voice.sample_rate, stop_event=stop,
-                              on_chunk=self.notch.level)
+                              on_chunk=self.notch.level, volume=audio.voice_gain(self.cfg))
         except Exception as error:
             log(f"Erro na síntese de voz: {error}")
         finally:
@@ -905,7 +914,9 @@ class Assistant:
             return
 
         def run():
-            payload = {"model": self.cfg["ollama_model"], "keep_alive": self.keep_alive()}
+            # Mesmo num_ctx do chat: com outro valor o Ollama recarrega o modelo na primeira pergunta
+            payload = {"model": self.cfg["ollama_model"], "keep_alive": self.keep_alive(),
+                       "options": {"num_ctx": OLLAMA_CONTEXT}}
             request = Request(self.cfg["ollama_url"].rstrip("/") + "/api/generate",
                               data=json.dumps(payload).encode("utf-8"),
                               headers={"Content-Type": "application/json"}, method="POST")
@@ -944,13 +955,15 @@ class Assistant:
             "model": self.cfg["ollama_model"], "messages": messages,
             "tools": actions.tools() if enable_tools else [],
             "stream": on_text is not None, "think": False, "keep_alive": self.keep_alive(),
-            "options": {"num_ctx": 10240, "temperature": 0.4},   # as ferramentas ocupam ~5 mil
+            "options": {"num_ctx": OLLAMA_CONTEXT, "temperature": 0.4},
         }
         request = Request(self.cfg["ollama_url"].rstrip("/") + "/api/chat",
                           data=json.dumps(payload).encode("utf-8"),
                           headers={"Content-Type": "application/json"}, method="POST")
         started = time.monotonic()
-        with urlopen(request, timeout=180) as response:
+        # Só na CPU, ler ~5 mil tokens de ferramentas leva minutos antes do primeiro pedaço
+        # ponytail: timeout fixo; enxugar as ferramentas é o que de fato reduz a espera
+        with urlopen(request, timeout=600) as response:
             if on_text is None:
                 result = json.loads(response.read().decode("utf-8"))
                 log(f"Ollama respondeu em {result.get('total_duration', 0) / 1e9:.1f}s")

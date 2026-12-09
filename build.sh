@@ -3,7 +3,8 @@
 # dist/notchly_<versão>_amd64.deb e dist/notchly-<versão>-1.x86_64.rpm
 # (instalam em /opt/notchly, com o comando "notchly" e atalho no menu).
 #
-# Requisitos de build: bash, curl, git, cmake, gcc/g++, mksquashfs (squashfs-tools).
+# Requisitos de build: bash, curl, git, cmake, gcc/g++, mksquashfs (squashfs-tools) e
+# libxcb-cursor (Fedora: xcb-util-cursor, Debian/Ubuntu: libxcb-cursor0), embutida para o Qt.
 # Para os pacotes: dpkg-deb (.deb) e rpmbuild (.rpm); sem eles o pacote é pulado.
 # Versão: última tag do git (v0.2.1 -> 0.2.1); para outra: VERSION=1.2.3 ./build.sh
 # Só alguns formatos: FORMATS="appimage deb" ./build.sh
@@ -72,7 +73,10 @@ for model in "${!OWW_SHA256[@]}"; do
 done
 
 whisper_build() {
-    local flags="-include \"$SRC/build-support/glibc-compat.h\""
+    # -mtls-dialect=gnu: o GCC 15+ usa TLS "gnu2" por padrão, e as variantes
+    # AVX2+ da ggml passam a exigir GLIBC_ABI_GNU2_TLS (glibc 2.42+). Sem isso,
+    # em glibc mais velha (Ubuntu 24.04) só a variante sse42 carrega: ~20x mais lento.
+    local flags="-include \"$SRC/build-support/glibc-compat.h\" -mtls-dialect=gnu"
     cmake -S "$WHISPER_SRC" -B "$BUILD/whisper" -DCMAKE_BUILD_TYPE=Release \
         -DGGML_NATIVE=OFF -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DBUILD_SHARED_LIBS=ON \
         -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_SDL2=OFF -DWHISPER_CURL=OFF \
@@ -96,6 +100,22 @@ PIP=("$PY" -s -m pip install -q --no-warn-script-location --cache-dir "$CACHE/pi
 # supertonic só precisa de numpy e onnxruntime (o download dos modelos é nosso);
 # num2words só usa o docopt na linha de comando
 "${PIP[@]}" --no-deps openwakeword==0.6.0 vosk==0.3.45 srt supertonic==1.3.1 num2words==0.5.14
+# PySide6 para o notch Qt no GNOME e no X11 quando o sistema não tem o dele
+# (o Ubuntu 24.04 não tem PySide6 no apt); sem as ferramentas de desenvolvimento
+"${PIP[@]}" --only-binary=:all: PySide6-Essentials==6.12.1
+QT_PY="$APPDIR/usr/python/lib/python3.14/site-packages/PySide6"
+rm -rf "$QT_PY"/{assistant,designer,linguist,lrelease,lupdate,qmlformat,qmllint,qmlls,svgtoqml} \
+       "$QT_PY"/{doc,glue,include,scripts,typesystems} "$QT_PY"/*.pyi \
+       "$QT_PY"/QtDesigner.abi3.so "$QT_PY"/Qt/lib/libQt6Designer*.so.6 "$QT_PY"/Qt/plugins/designer \
+       "$QT_PY"/Qt/translations "$QT_PY"/Qt/metatypes
+# O plugin xcb do Qt 6.5+ exige a libxcb-cursor, que muitas distros não instalam por padrão.
+# Para usar outra cópia: XCB_CURSOR=/caminho/libxcb-cursor.so.0
+XCB_CURSOR="${XCB_CURSOR:-$(ldconfig -p | awk '$1=="libxcb-cursor.so.0" && /x86-64/ {print $NF; exit}')}"
+if [ ! -f "$XCB_CURSOR" ]; then
+    echo "ERRO: falta a libxcb-cursor.so.0 (Fedora: xcb-util-cursor, Debian/Ubuntu: libxcb-cursor0)" >&2
+    exit 1
+fi
+cp -L "$XCB_CURSOR" "$QT_PY/Qt/lib/libxcb-cursor.so.0"
 "$PY" -s -m pip uninstall -q -y pip
 find "$APPDIR/usr/python" -name "__pycache__" -type d -prune -exec rm -rf {} +
 rm -rf "$APPDIR/usr/python/lib/python3.14/test" "$APPDIR/usr/python/lib/python3.14/idlelib" \
@@ -121,6 +141,10 @@ for lib in libstdc++.so.6 libgcc_s.so.1; do
     cp -L "$(ldconfig -p | awk -v l="$lib" '$1==l && /x86-64/ {print $NF; exit}')" "$APPDIR/usr/whisper/compat/"
 done
 strip --strip-unneeded "$APPDIR/usr/whisper/"*.so* "$APPDIR/usr/whisper/compat/"*.so* "$APPDIR/usr/whisper/whisper-cli" 2>/dev/null || true
+if readelf -V "$APPDIR/usr/whisper/"*.so* "$APPDIR/usr/whisper/whisper-cli" 2>/dev/null | grep -q GLIBC_ABI_GNU2_TLS; then
+    echo "ERRO: whisper.cpp exige GLIBC_ABI_GNU2_TLS (glibc 2.42+); recompile com REBUILD_WHISPER=1" >&2
+    exit 1
+fi
 
 echo "==> Código do assistente"
 mkdir -p "$APPDIR/usr/app"
@@ -137,6 +161,9 @@ ln -sf notchly.svg "$APPDIR/.DirIcon"
 # Tema de ícones interno, usado pelo ícone na bandeja (IconThemePath)
 mkdir -p "$APPDIR/usr/share/icons/hicolor/scalable/apps"
 cp "$SRC/notchly.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/notchly.svg"
+# Cópia na raiz: a extensão AppIndicator do GNOME busca só no IconThemePath, e sem
+# hicolor/index.theme só acha ícones soltos na raiz (senão o ícone fica invisível)
+cp "$SRC/notchly.svg" "$APPDIR/usr/share/icons/notchly.svg"
 cat > "$APPDIR/notchly.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
@@ -149,7 +176,12 @@ Categories=Utility;Accessibility;
 EOF
 
 echo "==> Teste rápido do Python embutido"
-"$PY" -s -E -c "import numpy, scipy, onnxruntime, vosk, piper, supertonic, num2words, openwakeword.model, openwakeword.vad; print('imports ok')"
+"$PY" -s -E -c "import numpy, scipy, onnxruntime, vosk, piper, supertonic, num2words, openwakeword.model, openwakeword.vad, PySide6.QtQml, PySide6.QtQuick, PySide6.QtWidgets; print('imports ok')"
+# O notch Qt usa o plugin xcb: todas as dependências dele têm de existir
+if ldd "$QT_PY/Qt/plugins/platforms/libqxcb.so" | grep -q "not found"; then
+    ldd "$QT_PY/Qt/plugins/platforms/libqxcb.so" | grep "not found" >&2
+    exit 1
+fi
 
 wants() { [[ " $FORMATS " == *" $1 "* ]]; }
 DONE=()

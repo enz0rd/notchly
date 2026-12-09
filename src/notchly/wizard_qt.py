@@ -20,7 +20,7 @@ from PySide6.QtGui import (QColor, QFont, QFontDatabase, QIcon, QLinearGradient,
                            QPalette, QPen, QPixmap, QRadialGradient)
 from PySide6.QtQml import QQmlComponent, QQmlEngine  # noqa: E402
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QComboBox, QFrame, QHBoxLayout,  # noqa: E402
-                               QLabel, QLineEdit, QMainWindow, QPushButton, QScrollArea,
+                               QLabel, QLineEdit, QMainWindow, QPushButton, QScrollArea, QSlider,
                                QStackedWidget, QVBoxLayout, QWidget)
 
 from notchly import config, system, setup_extras, wizard_core as core  # noqa: E402
@@ -649,6 +649,19 @@ class Wizard(QMainWindow):
         column.addWidget(self.voice_progress)
         self.fill_voices()
 
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.volume_slider = QSlider(Qt.Horizontal)
+        self.volume_slider.setRange(0, 150)
+        self.volume_slider.setSingleStep(5)
+        self.volume_slider.setPageStep(10)
+        self.volume_slider.setValue(int(self.cfg.get("voice_volume", 100)))
+        volume_text = label(f"{self.volume_slider.value()}%", "hint", wrap=False)
+        self.volume_slider.valueChanged.connect(lambda value: volume_text.setText(f"{value}%"))
+        row.addWidget(self.volume_slider, 1)
+        row.addWidget(volume_text)
+        self.field(column, T["voice_volume"], row)
+
         self.mic_dd = self.field(column, T["mic"], self.combo())
         self.mic_dd.currentIndexChanged.connect(lambda _i: self.restart_meter())
         column.addSpacing(8)
@@ -1004,6 +1017,7 @@ class Wizard(QMainWindow):
     def on_preview(self):
         voice, language = self.voice(), self.language()
         text = self.T["preview_text"].format(name=self.name_entry.text().strip(), phrase=self.phrase())
+        volume = str(self.volume_slider.value())
         self.preview_btn.setEnabled(False)
         self.voice_progress.set_fraction(0.0)
         self.voice_progress.show()
@@ -1013,7 +1027,7 @@ class Wizard(QMainWindow):
             try:
                 core.ensure_voice(voice, lambda f: self.ui.post(self.voice_progress.set_fraction, f))
                 self.ui.post(self.status.setText, "")
-                return core.bundled("preview-voice", voice["id"], text, language)
+                return core.bundled("preview-voice", voice["id"], text, language, volume)
             except Exception as error:
                 return {"error": str(error)}
 
@@ -1190,6 +1204,7 @@ class Wizard(QMainWindow):
             "language": self.language(),
             "wake_phrase": self.phrase(),
             "voice": self.voice()["id"],
+            "voice_volume": self.volume_slider.value(),
             "microphone": self.microphone(),
             "whisper_model": self.whisper_keys[self.whisper_dd.currentIndex()],
             "ollama_model": self.model(),
