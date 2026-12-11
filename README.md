@@ -16,7 +16,7 @@ resultado num painel logo abaixo do notch.
 ![Windows](https://img.shields.io/badge/Windows-experimental-111?style=flat-square)
 ![macOS](https://img.shields.io/badge/macOS%2026-experimental-111?style=flat-square&logo=apple&logoColor=white)
 ![Local](https://img.shields.io/badge/IA-100%25%20local-34d399?style=flat-square)
-[![Downloads](https://img.shields.io/github/downloads/enz0rd/notchly/total?label=downloads&color=2ea043)](https://github.com/enz0rd/notchly/releases)
+[![Downloads](https://img.shields.io/github/downloads/enz0rd/notchly/total?label=Downloads&color=2ea043)](https://github.com/enz0rd/notchly/releases)
 
 [Instalar](#instalar) · [Windows e macOS](#windows-e-macos-experimental) · [O painel](#painel-abaixo-do-notch) ·
 [Recursos](#recursos) ·
